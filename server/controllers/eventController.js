@@ -1,5 +1,11 @@
 const Event = require("../models/Event");
 const { createNotification } = require("./notificationController");
+const {
+  readUploadedFileBuffer,
+  parseDataUrlImage,
+  sanitizeExternalImageUrl,
+  sendStoredImage,
+} = require("../utils/imageStorage");
 
 const VALID_CATEGORIES = [
   "Hackathon",
@@ -20,22 +26,25 @@ const VALID_CATEGORIES = [
 const getEvents = async (req, res) => {
   try {
     const { q, search, category, timeFilter = "upcoming", date } = req.query;
-    const searchTerm = (search || q || "").trim();
+    const rawSearch = typeof search === "string" ? search : (typeof q === "string" ? q : "");
+    const searchTerm = rawSearch.trim();
 
     const query = {};
 
     // Search query on title, description, and location
     if (searchTerm) {
+      const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       query.$or = [
-        { title: { $regex: searchTerm, $options: "i" } },
-        { description: { $regex: searchTerm, $options: "i" } },
-        { location: { $regex: searchTerm, $options: "i" } },
+        { title: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
+        { location: { $regex: escaped, $options: "i" } },
       ];
     }
 
     // Category filter
-    if (category && category.toLowerCase() !== "all") {
-      query.category = { $regex: `^${category}$`, $options: "i" };
+    if (category && typeof category === "string" && category.toLowerCase() !== "all") {
+      const escapedCat = category.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.category = { $regex: `^${escapedCat}$`, $options: "i" };
     }
 
     // Specific date filter
@@ -158,6 +167,31 @@ const getSingleEvent = async (req, res) => {
 };
 
 /**
+ * Serve event banner image directly from database (with legacy disk fallback)
+ */
+const getEventImage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const event = await (
+      typeof Event.findByIdWithImage === "function"
+        ? Event.findByIdWithImage(id)
+        : Event.findById(id).select("+imageData +imageContentType image")
+    );
+
+    return sendStoredImage(res, event, {
+      dataField: "imageData",
+      typeField: "imageContentType",
+      urlField: "image",
+    });
+  } catch (error) {
+    if (error.name !== "CastError") {
+      console.error("Get Event Image Error:", error);
+    }
+    return res.status(404).json({ message: "Image not found." });
+  }
+};
+
+/**
  * Create a new event
  */
 const createEvent = async (req, res) => {
@@ -228,12 +262,12 @@ const createEvent = async (req, res) => {
     }
 
     // Image handling
-    let imageUrl = "";
-    if (req.file) {
-      imageUrl = `/uploads/posts/${req.file.filename}`;
-    } else if (req.body.image && typeof req.body.image === "string") {
-      imageUrl = req.body.image.trim();
-    }
+    const uploadedFile = readUploadedFileBuffer(req.file);
+    const dataUrlImage = !uploadedFile ? parseDataUrlImage(req.body.image) : null;
+    const inlineBinary = uploadedFile || dataUrlImage;
+    const externalUrl = inlineBinary
+      ? ""
+      : sanitizeExternalImageUrl(req.body.image, "/api/events/");
 
     const eventData = {
       title: title.trim(),
@@ -247,7 +281,13 @@ const createEvent = async (req, res) => {
       attendees: [req.user._id], // Creator automatically RSVPs as first attendee
       capacity: parsedCapacity,
       registrationRequired: Boolean(registrationRequired),
-      image: imageUrl,
+      image: externalUrl,
+      ...(inlineBinary
+        ? {
+            imageData: inlineBinary.buffer,
+            imageContentType: inlineBinary.contentType,
+          }
+        : {}),
       college: (college || req.user.college || "").trim(),
       branch: (branch || req.user.branch || "").trim(),
       course: (course || "").trim(),
@@ -255,6 +295,12 @@ const createEvent = async (req, res) => {
     };
 
     const newEvent = await Event.create(eventData);
+
+    if (inlineBinary) {
+      await Event.findByIdAndUpdate(newEvent._id, {
+        image: `/api/events/${newEvent._id}/image`,
+      });
+    }
 
     const populatedEvent = await Event.findById(newEvent._id)
       .populate("organizer", "name email role profilePicture college")
@@ -469,6 +515,7 @@ const deleteEvent = async (req, res) => {
 module.exports = {
   getEvents,
   getSingleEvent,
+  getEventImage,
   createEvent,
   rsvpEvent,
   cancelRsvpEvent,

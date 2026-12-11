@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { getImageSource, getInitials } from "./imageUtils";
 
 /**
- * Reusable Avatar component for CampusConnect users.
+ * Reusable Avatar component for Campus Hub users.
  * Displays profile picture if available and loads successfully;
  * otherwise gracefully falls back to user initials with brand styling.
  */

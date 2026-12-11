@@ -2,6 +2,7 @@ const express = require("express");
 const {
   getEvents,
   getSingleEvent,
+  getEventImage,
   createEvent,
   rsvpEvent,
   cancelRsvpEvent,
@@ -19,7 +20,8 @@ router.get("/", optionalProtect, getEvents);
 // Create a new event (with optional image upload)
 router.post("/", protect, uploadPostImage.single("image"), createEvent);
 
-// Get single event details
+// Get event banner image & single event details
+router.get("/:id/image", getEventImage);
 router.get("/:id", optionalProtect, getSingleEvent);
 
 // RSVP / Attend event

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import API from "./api";
+import { getImageSource } from "./imageUtils";
 import "./messages.css";
 
 function formatConversationTime(dateStr) {
@@ -36,6 +37,7 @@ export default function MessagesPage({ onSelectConversation, onBackToHome }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [failedAvatars, setFailedAvatars] = useState({});
 
   const fetchConversations = async () => {
     setLoading(true);
@@ -230,8 +232,18 @@ export default function MessagesPage({ onSelectConversation, onBackToHome }) {
               >
                 <div className="conversation-avatar-wrap">
                   <div className="conversation-avatar">
-                    {user.profilePicture ? (
-                      <img src={user.profilePicture} alt={user.name} />
+                    {user.profilePicture &&
+                    !failedAvatars[`${user._id || user.id}-${user.profilePicture}`] ? (
+                      <img
+                        src={getImageSource(user.profilePicture)}
+                        alt={user.name}
+                        onError={() =>
+                          setFailedAvatars((prev) => ({
+                            ...prev,
+                            [`${user._id || user.id}-${user.profilePicture}`]: true,
+                          }))
+                        }
+                      />
                     ) : (
                       initial
                     )}

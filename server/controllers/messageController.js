@@ -25,8 +25,8 @@ const sendMessage = async (req, res) => {
     });
 
     const populatedMessage = await Message.findById(message._id)
-      .populate("sender", "name email role")
-      .populate("receiver", "name email role");
+      .populate("sender", "name email role profilePicture")
+      .populate("receiver", "name email role profilePicture");
 
     createNotification({
       recipient: receiver,
@@ -81,8 +81,8 @@ const getConversation = async (req, res) => {
         },
       ],
     })
-      .populate("sender", "name email role")
-      .populate("receiver", "name email role")
+      .populate("sender", "name email role profilePicture")
+      .populate("receiver", "name email role profilePicture")
       .sort({ createdAt: 1 });
 
     res.status(200).json({

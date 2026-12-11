@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import API from "./api";
+import { getImageSource } from "./imageUtils";
 import "./lostfound.css";
 
 const CATEGORIES = [
@@ -50,6 +51,8 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
   const [detailItem, setDetailItem] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -65,9 +68,16 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
   });
   const [selectedFile, setSelectedFile] = useState(null);
   const [filePreview, setFilePreview] = useState("");
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
+  const [failedImages, setFailedImages] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const fileInputRef = useRef(null);
+
+  const markImageFailed = useCallback((src) => {
+    if (!src) return;
+    setFailedImages((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
+  }, []);
 
   const fetchItems = useCallback(async () => {
     setLoading(true);
@@ -119,13 +129,23 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
       itemColor: "",
       identifyingDetails: "",
     });
+    if (filePreview && filePreview.startsWith("blob:")) {
+      URL.revokeObjectURL(filePreview);
+    }
     setSelectedFile(null);
     setFilePreview("");
+    setRemoveExistingImage(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     setFormError("");
     setModalOpen(true);
   };
 
   const openEditModal = (item) => {
+    if (filePreview && filePreview.startsWith("blob:")) {
+      URL.revokeObjectURL(filePreview);
+    }
     setEditingItem(item);
     setFormData({
       title: item.title || "",
@@ -138,8 +158,13 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
       itemColor: item.itemColor || "",
       identifyingDetails: item.identifyingDetails || "",
     });
+    const resolvedPreview = item.image ? getImageSource(item.image) : "";
     setSelectedFile(null);
-    setFilePreview(item.image || "");
+    setFilePreview(resolvedPreview && !failedImages[resolvedPreview] ? resolvedPreview : "");
+    setRemoveExistingImage(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     setFormError("");
     setModalOpen(true);
     setDetailItem(null);
@@ -147,10 +172,28 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      setFilePreview(URL.createObjectURL(file));
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    if (!allowedTypes.includes(file.type)) {
+      setFormError("Only JPG, PNG, WEBP, or GIF images are allowed.");
+      e.target.value = "";
+      return;
     }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError("Image must be 5 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
+
+    if (filePreview && filePreview.startsWith("blob:")) {
+      URL.revokeObjectURL(filePreview);
+    }
+    setFormError("");
+    setSelectedFile(file);
+    setFilePreview(URL.createObjectURL(file));
+    setRemoveExistingImage(false);
   };
 
   const handleSubmit = async (e) => {
@@ -182,29 +225,35 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
       });
       if (selectedFile) {
         data.append("image", selectedFile);
+      } else if (editingItem && removeExistingImage) {
+        data.append("removeImage", "true");
       }
 
       if (editingItem) {
-        const res = await API.put(`/lost-found/${editingItem._id}`, data, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
+        const res = await API.put(`/lost-found/${editingItem._id}`, data);
         const updated = res.data?.item;
-        setItems((prev) =>
-          prev.map((i) => (i._id === updated._id ? updated : i))
-        );
-        if (detailItem?._id === updated._id) {
-          setDetailItem(updated);
+        if (updated) {
+          setItems((prev) =>
+            prev.map((i) => (i._id === updated._id ? updated : i))
+          );
+          if (detailItem?._id === updated._id) {
+            setDetailItem(updated);
+          }
         }
       } else {
-        const res = await API.post("/lost-found", data, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
+        const res = await API.post("/lost-found", data);
         const newItem = res.data?.item;
         if (newItem) {
           setItems((prev) => [newItem, ...prev]);
         }
       }
 
+      if (filePreview && filePreview.startsWith("blob:")) {
+        URL.revokeObjectURL(filePreview);
+      }
+      setSelectedFile(null);
+      setFilePreview("");
+      setRemoveExistingImage(false);
       setModalOpen(false);
     } catch (err) {
       console.error("Save listing failed:", err);
@@ -230,26 +279,46 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
         if (detailItem?._id === updated._id) {
           setDetailItem(updated);
         }
+        window.dispatchEvent(
+          new CustomEvent("campus-toast", {
+            detail: { message: `Listing marked as ${updated.status}.`, type: "success" },
+          })
+        );
       }
     } catch (err) {
       console.error("Resolve listing failed:", err);
-      alert(err.response?.data?.message || "Failed to update listing status.");
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: { message: err.response?.data?.message || "Failed to update listing status.", type: "error" },
+        })
+      );
     }
   };
 
-  const handleDelete = async (itemId) => {
-    if (!window.confirm("Are you sure you want to delete this listing?")) {
-      return;
-    }
+  const confirmDeleteItem = async () => {
+    if (!deleteConfirmItem) return;
     try {
-      await API.delete(`/lost-found/${itemId}`);
-      setItems((prev) => prev.filter((i) => i._id !== itemId));
-      if (detailItem?._id === itemId) {
+      setIsDeleting(true);
+      await API.delete(`/lost-found/${deleteConfirmItem._id}`);
+      setItems((prev) => prev.filter((i) => i._id !== deleteConfirmItem._id));
+      if (detailItem?._id === deleteConfirmItem._id) {
         setDetailItem(null);
       }
+      setDeleteConfirmItem(null);
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: { message: "Listing deleted successfully.", type: "success" },
+        })
+      );
     } catch (err) {
       console.error("Delete listing failed:", err);
-      alert(err.response?.data?.message || "Failed to delete listing.");
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: { message: err.response?.data?.message || "Failed to delete listing.", type: "error" },
+        })
+      );
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -456,12 +525,19 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
             const isLost = item.type === "lost";
             const poster = item.postedBy || {};
             const posterInitial = (poster.name || "U").charAt(0).toUpperCase();
+            const imageSrc = item.image ? getImageSource(item.image) : "";
+            const hasLoadableImage = Boolean(imageSrc && !failedImages[imageSrc]);
 
             return (
               <div key={item._id} className="lostfound-card">
                 <div className="lostfound-card-image">
-                  {item.image ? (
-                    <img src={item.image} alt={item.title} />
+                  {hasLoadableImage ? (
+                    <img
+                      src={imageSrc}
+                      alt={item.title}
+                      loading="lazy"
+                      onError={() => markImageFailed(imageSrc)}
+                    />
                   ) : (
                     <div className="lostfound-no-img">
                       <svg
@@ -476,7 +552,7 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
                         <circle cx="8.5" cy="8.5" r="1.5" />
                         <path d="m21 15-5-5L5 20" />
                       </svg>
-                      <span>No photo provided</span>
+                      <span>{imageSrc ? "Photo unavailable" : "No photo provided"}</span>
                     </div>
                   )}
 
@@ -583,9 +659,13 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
             </div>
 
             <div className="lf-modal-body">
-              {detailItem.image && (
+              {detailItem.image && !failedImages[getImageSource(detailItem.image)] && (
                 <div className="lf-detail-image-wrap">
-                  <img src={detailItem.image} alt={detailItem.title} />
+                  <img
+                    src={getImageSource(detailItem.image)}
+                    alt={detailItem.title}
+                    onError={() => markImageFailed(getImageSource(detailItem.image))}
+                  />
                 </div>
               )}
 
@@ -719,7 +799,7 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
                   </button>
                   <button
                     className="btn-danger"
-                    onClick={() => handleDelete(detailItem._id)}
+                    onClick={() => setDeleteConfirmItem(detailItem)}
                   >
                     Delete
                   </button>
@@ -732,6 +812,48 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
                   Close
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteConfirmItem && (
+        <div className="modal-overlay" onClick={() => !isDeleting && setDeleteConfirmItem(null)}>
+          <div className="modal-box" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Delete Listing</h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => !isDeleting && setDeleteConfirmItem(null)}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: 0, color: "var(--text-secondary)" }}>
+                Are you sure you want to delete <strong>"{deleteConfirmItem.title}"</strong>? This action cannot be undone.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDeleteConfirmItem(null)}
+                disabled={isDeleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={confirmDeleteItem}
+                disabled={isDeleting}
+              >
+                {isDeleting ? "Deleting..." : "Delete Listing"}
+              </button>
             </div>
           </div>
         </div>
@@ -1000,13 +1122,26 @@ export default function LostFoundPage({ currentUser, onContactPoster }) {
                         className="lf-file-preview-img"
                         src={filePreview}
                         alt="Preview"
+                        onError={() => {
+                          markImageFailed(filePreview);
+                          setFilePreview("");
+                        }}
                       />
                       <button
                         type="button"
                         className="lf-remove-file"
                         onClick={() => {
+                          if (filePreview.startsWith("blob:")) {
+                            URL.revokeObjectURL(filePreview);
+                          }
                           setSelectedFile(null);
                           setFilePreview("");
+                          if (fileInputRef.current) {
+                            fileInputRef.current.value = "";
+                          }
+                          if (editingItem?.image) {
+                            setRemoveExistingImage(true);
+                          }
                         }}
                       >
                         ✕

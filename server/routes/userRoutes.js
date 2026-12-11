@@ -3,6 +3,7 @@ const {
   getMyProfile,
   searchUsers,
   getUserProfile,
+  getProfilePicture,
   updateProfile,
   uploadProfilePicture,
   removeProfilePicture,
@@ -51,5 +52,6 @@ router.get(
     });
   }
 );
+router.get("/:id/profile-picture", getProfilePicture);
 router.get("/:id", protect, getUserProfile);
 module.exports = router;

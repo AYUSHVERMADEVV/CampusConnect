@@ -5,6 +5,7 @@ const dotenv = require("dotenv");
 const path = require("path");
 const fs = require("fs");
 const multer = require("multer");
+const crypto = require("crypto");
 
 const postRoutes = require("./routes/postRoutes");
 const userRoutes = require("./routes/userRoutes");
@@ -20,8 +21,13 @@ const adminRoutes = require("./routes/adminRoutes");
 dotenv.config({ path: path.join(__dirname, "../.env") });
 dotenv.config();
 
-// Ensure JWT secret has a default for preview
-process.env.JWT_SECRET = process.env.JWT_SECRET || "campus-connect-jwt-secret-key-2026";
+// Ensure JWT secret is securely configured from environment, falling back safely to ephemeral crypto random
+if (!process.env.JWT_SECRET) {
+  if (process.env.NODE_ENV === "production") {
+    console.warn("[SECURITY NOTICE] JWT_SECRET is not defined in environment variables. Generating an ephemeral cryptographic secret for session security.");
+  }
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");
+}
 
 const app = express();
 

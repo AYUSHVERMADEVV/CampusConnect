@@ -51,6 +51,15 @@ const lostFoundSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    imageData: {
+      type: Buffer,
+      select: false,
+    },
+    imageContentType: {
+      type: String,
+      default: "",
+      select: false,
+    },
     postedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

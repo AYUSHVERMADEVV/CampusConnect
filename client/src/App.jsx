@@ -522,6 +522,8 @@ function Post({
   post,
   fallbackType = "photo",
   onAuthorClick,
+  onPostDeleted,
+  onPostUpdated,
 }) {
 
   const [liked, setLiked] = useState(Boolean(post?.isLiked));
@@ -538,6 +540,8 @@ function Post({
   const [editTitle, setEditTitle] = useState(post?.title || "");
   const [editContent, setEditContent] = useState(post?.content || "");
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [localCommentsCount, setLocalCommentsCount] = useState(
     post?.commentsCount || 0
   );
@@ -550,8 +554,10 @@ function Post({
   const [likesCount, setLikesCount] = useState(post?.likesCount || 0);
   const [likeError, setLikeError] = useState("");
   const [isLiking, setIsLiking] = useState(false);
+  const [failedImageUrl, setFailedImageUrl] = useState("");
 
   const isRealPost = Boolean(post);
+  const postImageSrc = post?.imageUrl ? getImageSource(post.imageUrl) : "";
 
   const toggleLike = async () => {
     if (!isRealPost || isLiking) return;
@@ -581,7 +587,9 @@ function Post({
     if (!isRealPost || isSaving) return;
 
     if (!localStorage.getItem("token")) {
-      alert("Please log in to save a post.");
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", { detail: { message: "Please log in to save a post.", type: "warning" } })
+      );
       return;
     }
 
@@ -593,12 +601,23 @@ function Post({
       );
 
       setSaved(response.data.isSaved);
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: {
+            message: response.data.isSaved ? "Post added to your saved collection." : "Post removed from saved collection.",
+            type: "success"
+          }
+        })
+      );
     } catch (error) {
       console.error("Save post failed:", error);
-
-      alert(
-        error.response?.data?.message ||
-        "Unable to save post. Please try again."
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: {
+            message: error.response?.data?.message || "Unable to update saved status.",
+            type: "error"
+          }
+        })
       );
     } finally {
       setIsSaving(false);
@@ -608,7 +627,9 @@ function Post({
     if (!post?._id) return;
 
     if (!editTitle.trim() || !editContent.trim()) {
-      alert("Title and content cannot be empty.");
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", { detail: { message: "Title and content cannot be empty.", type: "warning" } })
+      );
       return;
     }
 
@@ -618,41 +639,58 @@ function Post({
         content: editContent.trim(),
       });
 
-      console.log("Post updated:", response.data);
-
       setEditingPost(false);
-      window.location.reload();
+      const updated = response.data.post || { ...post, title: editTitle.trim(), content: editContent.trim() };
+      if (onPostUpdated) {
+        onPostUpdated(updated);
+      }
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", { detail: { message: "Post updated successfully.", type: "success" } })
+      );
     } catch (error) {
       console.error("Update post failed:", error);
-
-      alert(
-        error.response?.data?.message ||
-        "Unable to update post. Please try again."
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: {
+            message: error.response?.data?.message || "Unable to update post. Please try again.",
+            type: "error"
+          }
+        })
       );
     }
   };
-  const deletePost = async () => {
+  const deletePost = () => {
+    setShowMoreMenu(false);
+    setShowDeleteConfirm(true);
+  };
+
+  const confirmDeletePost = async () => {
     if (!post?._id) return;
 
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this post?"
-    );
-
-    if (!confirmed) return;
-
     try {
+      setIsDeleting(true);
       await API.delete(`/posts/${post._id}`);
-
       setShowMoreMenu(false);
+      setShowDeleteConfirm(false);
 
-      window.location.reload();
+      if (onPostDeleted) {
+        onPostDeleted(post._id);
+      }
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", { detail: { message: "Post deleted successfully.", type: "success" } })
+      );
     } catch (error) {
       console.error("Delete post failed:", error);
-
-      alert(
-        error.response?.data?.message ||
-        "Unable to delete post. Please try again."
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: {
+            message: error.response?.data?.message || "Unable to delete post. Please try again.",
+            type: "error"
+          }
+        })
       );
+    } finally {
+      setIsDeleting(false);
     }
   };
   const loadComments = async () => {
@@ -861,11 +899,12 @@ function Post({
         </>
       )}
 
-      {post?.imageUrl && (
+      {postImageSrc && failedImageUrl !== postImageSrc && (
         <img
           className="post-image"
-          src={getImageSource(post.imageUrl)}
+          src={postImageSrc}
           alt={title || "Campus post"}
+          onError={() => setFailedImageUrl(postImageSrc)}
         />
       )}
 
@@ -1079,6 +1118,45 @@ function Post({
         </div>
       )}
       {likeError && <p className="error-state">{likeError}</p>}
+
+      {showDeleteConfirm && (
+        <div className="modal-overlay" onClick={() => setShowDeleteConfirm(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <h3>Delete Post</h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setShowDeleteConfirm(false)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <p>Are you sure you want to delete this post? This action cannot be undone.</p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={confirmDeletePost}
+                disabled={isDeleting}
+              >
+                {isDeleting ? "Deleting..." : "Delete Post"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </article>
   );
 }
@@ -1097,7 +1175,11 @@ function App() {
   const [currentPage, setCurrentPage] = useState("home");
   const [selectedImage, setSelectedImage] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
+  const [highlightComposer, setHighlightComposer] = useState(false);
   const photoInputRef = useRef(null);
+  const composerCardRef = useRef(null);
+  const composerTitleRef = useRef(null);
+  const highlightTimerRef = useRef(null);
   const [profileUser, setProfileUser] = useState(null);
   const [chatUser, setChatUser] = useState(null);
   const [chatReturnPage, setChatReturnPage] = useState("messages");
@@ -1382,6 +1464,41 @@ function App() {
 
   useEffect(() => {
     return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const handleCreateButtonClick = () => {
+    setIsNotificationsOpen(false);
+    setCurrentPage("home");
+    setActive("Home");
+    setSelectedUser(null);
+    setProfileUser(null);
+    if (searchQuery) {
+      setSearchQuery("");
+    }
+
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightComposer(true);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightComposer(false);
+    }, 1100);
+
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        composerCardRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+        composerTitleRef.current?.focus({ preventScroll: true });
+      }, 40);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
       if (imagePreview) URL.revokeObjectURL(imagePreview);
     };
   }, [imagePreview]);
@@ -1617,14 +1734,9 @@ function App() {
               </div>
 
               <button
+                type="button"
                 className="create-button"
-                onClick={() => {
-                  const composer =
-                    document.querySelector(".composer-title") ||
-                    document.querySelector(".composer textarea");
-                  composer?.focus();
-                  composer?.scrollIntoView({ behavior: "smooth" });
-                }}
+                onClick={handleCreateButtonClick}
               >
                 <Icon name="plus" size={18} />
                 <span>Create</span>
@@ -1639,6 +1751,15 @@ function App() {
             currentUser={currentUser}
             onBack={() => {
               setCurrentPage(chatReturnPage || "messages");
+            }}
+            onProfileClick={(userId, userPreview) => {
+              if (!userId) return;
+              if (!profileUser || (profileUser._id || profileUser.id) !== userId) {
+                setProfileUser(userPreview || null);
+              }
+              setSelectedUser(userId);
+              setCurrentPage("profile");
+              setActive("");
             }}
           />
         ) : currentPage === "profile" || (selectedUser && profileUser) ? (
@@ -1733,7 +1854,10 @@ function App() {
               </div>
 
               {loadingSavedPosts ? (
-                <p style={{ color: "#7a758d", padding: "20px 0" }}>Loading saved posts...</p>
+                <div className="loading-container">
+                  <div className="app-spinner" />
+                  <p>Loading your saved posts...</p>
+                </div>
               ) : savedPosts.length > 0 ? (
                 savedPosts.map((post) => (
                   <Post
@@ -1746,10 +1870,12 @@ function App() {
                   />
                 ))
               ) : (
-                <div className="empty-saved-posts">
-                  <Icon name="bookmark" size={32} />
+                <div className="empty-state empty-saved-posts">
+                  <div className="empty-state-icon">
+                    <Icon name="bookmark" size={26} />
+                  </div>
                   <h3>No saved posts yet</h3>
-                  <p>Save a post and it'll appear here.</p>
+                  <p>Save a post and it will appear in your collection.</p>
                 </div>
               )}
             </div>
@@ -1869,7 +1995,10 @@ function App() {
 
             {/* COMPOSER */}
             {!searchQuery.trim() && (
-              <section className="composer">
+              <section
+                ref={composerCardRef}
+                className={`composer ${highlightComposer ? "composer-highlighted" : ""}`}
+              >
                 <UserAvatar
                   user={currentUser}
                   className="avatar avatar-you"
@@ -1887,6 +2016,7 @@ function App() {
                   />
 
                   <input
+                    ref={composerTitleRef}
                     className="composer-title"
                     name="title"
                     value={postDraft.title}
@@ -1982,8 +2112,9 @@ function App() {
             {/* LIVE POSTS */}
 
             {loadingPosts && (
-              <div className="loading-state">
-                Loading posts...
+              <div className="loading-container">
+                <div className="app-spinner" />
+                <p>Loading campus feed...</p>
               </div>
             )}
 
@@ -2006,7 +2137,10 @@ function App() {
                 </div>
 
                 {loadingSavedPosts ? (
-                  <p>Loading saved posts...</p>
+                  <div className="loading-container">
+                    <div className="app-spinner" />
+                    <p>Loading your saved posts...</p>
+                  </div>
                 ) : savedPosts.length > 0 ? (
                   savedPosts.map((post) => (
                     <Post
@@ -2018,10 +2152,12 @@ function App() {
                     />
                   ))
                 ) : (
-                  <div className="empty-saved-posts">
-                    <Icon name="bookmark" size={32} />
+                  <div className="empty-state empty-saved-posts">
+                    <div className="empty-state-icon">
+                      <Icon name="bookmark" size={26} />
+                    </div>
                     <h3>No saved posts yet</h3>
-                    <p>Save a post and it'll appear here.</p>
+                    <p>Save a post and it will appear in your collection.</p>
                   </div>
                 )}
               </div>

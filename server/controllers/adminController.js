@@ -4,6 +4,11 @@ const Event = require("../models/Event");
 const Post = require("../models/Post");
 const LostFound = require("../models/LostFound");
 
+function escapeRegex(text) {
+  if (typeof text !== "string") return "";
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * GET /api/admin/stats
  * Real database counts for platform overview
@@ -66,11 +71,12 @@ const getAdminUsers = async (req, res) => {
     }
 
     if (search) {
+      const escaped = escapeRegex(search);
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
-        { username: { $regex: search, $options: "i" } },
-        { college: { $regex: search, $options: "i" } },
+        { name: { $regex: escaped, $options: "i" } },
+        { email: { $regex: escaped, $options: "i" } },
+        { username: { $regex: escaped, $options: "i" } },
+        { college: { $regex: escaped, $options: "i" } },
       ];
     }
 
@@ -177,10 +183,11 @@ const getAdminCommunities = async (req, res) => {
 
     const query = {};
     if (search) {
+      const escaped = escapeRegex(search);
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
+        { name: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
+        { category: { $regex: escaped, $options: "i" } },
       ];
     }
 
@@ -225,11 +232,12 @@ const getAdminEvents = async (req, res) => {
 
     const query = {};
     if (search) {
+      const escaped = escapeRegex(search);
       query.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { location: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
+        { title: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
+        { location: { $regex: escaped, $options: "i" } },
+        { category: { $regex: escaped, $options: "i" } },
       ];
     }
 
@@ -274,10 +282,11 @@ const getAdminPosts = async (req, res) => {
 
     const query = {};
     if (search) {
+      const escaped = escapeRegex(search);
       query.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { content: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
+        { title: { $regex: escaped, $options: "i" } },
+        { content: { $regex: escaped, $options: "i" } },
+        { category: { $regex: escaped, $options: "i" } },
       ];
     }
 
@@ -323,11 +332,12 @@ const getAdminLostFound = async (req, res) => {
 
     const query = {};
     if (search) {
+      const escaped = escapeRegex(search);
       query.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
-        { location: { $regex: search, $options: "i" } },
+        { title: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
+        { category: { $regex: escaped, $options: "i" } },
+        { location: { $regex: escaped, $options: "i" } },
       ];
     }
 

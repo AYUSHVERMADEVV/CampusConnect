@@ -8,19 +8,22 @@ const { createNotification } = require("./notificationController");
 const getCommunities = async (req, res) => {
   try {
     const { q, search, category } = req.query;
-    const searchTerm = (search || q || "").trim();
+    const rawSearch = typeof search === "string" ? search : (typeof q === "string" ? q : "");
+    const searchTerm = rawSearch.trim();
 
     const query = {};
 
     if (searchTerm) {
+      const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       query.$or = [
-        { name: { $regex: searchTerm, $options: "i" } },
-        { description: { $regex: searchTerm, $options: "i" } },
+        { name: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
       ];
     }
 
-    if (category && category.toLowerCase() !== "all") {
-      query.category = { $regex: `^${category}$`, $options: "i" };
+    if (category && typeof category === "string" && category.toLowerCase() !== "all") {
+      const escapedCat = category.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.category = { $regex: `^${escapedCat}$`, $options: "i" };
     }
 
     const communities = await Community.find(query)

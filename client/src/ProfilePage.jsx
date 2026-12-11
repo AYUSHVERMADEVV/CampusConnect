@@ -39,6 +39,7 @@ function ProfilePage({
 
   // Other user follow button toggle (no fake counter)
   const [isFollowing, setIsFollowing] = useState(false);
+  const [failedPostImages, setFailedPostImages] = useState({});
 
   // Determine if viewing own profile
   const isOwnProfile = Boolean(
@@ -385,22 +386,29 @@ function ProfilePage({
         </div>
 
         <div className="profile-posts-grid">
-          {userPosts.map((post) => (
-            <div className="profile-post-tile" key={post._id}>
-              {post.imageUrl ? (
-                <img
-                  src={resolveImageSource(post.imageUrl)}
-                  alt={post.title || "Post"}
-                  loading="lazy"
-                />
-              ) : (
-                <div className="profile-post-text">
-                  <strong>{post.title}</strong>
-                  <p>{post.content}</p>
-                </div>
-              )}
-            </div>
-          ))}
+          {userPosts.map((post) => {
+            const postImgSrc = post.imageUrl ? resolveImageSource(post.imageUrl) : "";
+            const showPostImg = Boolean(postImgSrc && !failedPostImages[post._id]);
+            return (
+              <div className="profile-post-tile" key={post._id}>
+                {showPostImg ? (
+                  <img
+                    src={postImgSrc}
+                    alt={post.title || "Post"}
+                    loading="lazy"
+                    onError={() =>
+                      setFailedPostImages((prev) => ({ ...prev, [post._id]: true }))
+                    }
+                  />
+                ) : (
+                  <div className="profile-post-text">
+                    <strong>{post.title}</strong>
+                    <p>{post.content}</p>
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           {userPosts.length === 0 && (
             <div className="profile-no-posts">

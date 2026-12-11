@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import API from "./api";
+import UserAvatar from "./UserAvatar";
 import "./chat.css";
 
 function formatMessageTime(dateStr) {
@@ -16,7 +17,7 @@ function formatMessageTime(dateStr) {
   }
 }
 
-function ChatPage({ chatUser, currentUser, onBack }) {
+function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
   const chatUserId = chatUser?._id || chatUser?.id;
   const currentUserId = currentUser?._id || currentUser?.id;
 
@@ -180,7 +181,11 @@ function ChatPage({ chatUser, currentUser, onBack }) {
     );
   }
 
-  const initialLetter = (chatUser.name || "U").charAt(0).toUpperCase();
+  const handleOpenProfile = () => {
+    if (onProfileClick && chatUserId) {
+      onProfileClick(chatUserId, chatUser);
+    }
+  };
 
   return (
     <section className="chat-page">
@@ -196,8 +201,15 @@ function ChatPage({ chatUser, currentUser, onBack }) {
             ← Back
           </button>
 
-          <div className="chat-user-profile">
-            <div className="chat-avatar">{initialLetter}</div>
+          <button
+            type="button"
+            className="chat-user-profile chat-user-profile-btn"
+            onClick={handleOpenProfile}
+            disabled={!onProfileClick || !chatUserId}
+            title={chatUser.name ? `View ${chatUser.name}'s profile` : "View profile"}
+            aria-label={chatUser.name ? `View ${chatUser.name}'s profile` : "View profile"}
+          >
+            <UserAvatar user={chatUser} className="chat-avatar" />
 
             <div className="chat-user-meta">
               <h2>{chatUser.name}</h2>
@@ -208,7 +220,7 @@ function ChatPage({ chatUser, currentUser, onBack }) {
                 )}
               </div>
             </div>
-          </div>
+          </button>
         </div>
       </header>
 

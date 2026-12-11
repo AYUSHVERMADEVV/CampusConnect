@@ -36,9 +36,21 @@ export default function CommunitiesPage({
       setCommunities((prev) => prev.filter((c) => c._id !== communityId));
       setDeleteConfirmId(null);
       setSelectedCommunity(null);
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: { message: "Community deleted successfully.", type: "success" },
+        })
+      );
     } catch (err) {
       console.error("Failed to delete community:", err);
-      alert(err.response?.data?.message || "Could not delete community.");
+      window.dispatchEvent(
+        new CustomEvent("campus-toast", {
+          detail: {
+            message: err.response?.data?.message || "Could not delete community.",
+            type: "error",
+          },
+        })
+      );
     } finally {
       setIsDeleting(false);
     }
@@ -225,9 +237,7 @@ export default function CommunitiesPage({
         formData.append("image", postImage);
       }
 
-      const res = await API.post("/posts", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const res = await API.post("/posts", formData);
 
       const createdPost = {
         ...res.data.post,

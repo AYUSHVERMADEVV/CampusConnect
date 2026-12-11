@@ -5,6 +5,7 @@ const {
   getPosts,
   searchPosts,
   getSinglePost,
+  getPostImage,
   toggleLikePost,
   toggleSavePost,
   getSavedPosts,
@@ -20,7 +21,8 @@ const router = express.Router();
 router.get("/saved", protect, getSavedPosts);
 router.get("/search", optionalProtect, searchPosts);
 router.get("/", optionalProtect, getPosts);
-// Get single post
+// Get single post image & single post
+router.get("/:id/image", getPostImage);
 router.get("/:id", getSinglePost);
 router.post("/", protect, uploadPostImage.single("image"), createPost);
 // Like / Unlike a post

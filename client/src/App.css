@@ -1,11 +1,11 @@
 :root {
-  --p: #7045d4;
-  --pd: #4c2a99;
-  --lav: #f0eafe;
-  --ink: #292538;
-  --muted: #858095;
-  --line: #e9e6ef;
-  --paper: #fff
+  --p: #6c47d6;
+  --pd: #5835c2;
+  --lav: #f3effe;
+  --ink: #1e1a2e;
+  --muted: #78728d;
+  --line: #e6e2ef;
+  --paper: #ffffff;
 }
 
 .app-shell {
@@ -2529,7 +2529,7 @@
 }
 
 /* ===================================================
-   CampusConnect - Settings Page
+   Campus Hub - Settings Page
    =================================================== */
 
 .settings-page {

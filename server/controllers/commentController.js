@@ -28,7 +28,7 @@ const createComment = async (req, res) => {
       parentComment: parentComment || null,
     });
 
-    await comment.populate("author", "name email role");
+    await comment.populate("author", "name email role profilePicture");
 
     post.commentsCount += 1;
     await post.save();
@@ -76,7 +76,7 @@ const getComments = async (req, res) => {
     const { postId } = req.params;
 
     const comments = await Comment.find({ post: postId })
-  .populate("author", "name email role")
+  .populate("author", "name email role profilePicture")
   .populate("parentComment")
   .sort({ createdAt: 1 });
 
@@ -155,7 +155,7 @@ const deleteComment = async (req, res) => {
       });
     }
 
-    if (comment.author.toString() !== req.user._id.toString()) {
+    if (comment.author.toString() !== req.user._id.toString() && req.user.role !== "admin") {
       return res.status(403).json({
         message: "Not authorized to delete this comment",
       });

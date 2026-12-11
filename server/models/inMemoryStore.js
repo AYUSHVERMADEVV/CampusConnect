@@ -104,12 +104,17 @@ function filterFields(item, fields) {
   if (isExclude) {
     const excludes = fieldList.filter((f) => f.startsWith("-")).map((f) => f.slice(1));
     excludes.forEach((f) => delete clone[f]);
+    delete clone.imageData;
+    delete clone.imageContentType;
+    delete clone.profilePictureData;
+    delete clone.profilePictureContentType;
     return clone;
   }
 
   const result = { _id: clone._id };
   fieldList.forEach((f) => {
-    result[f] = clone[f];
+    const cleanField = f.replace(/^\+/, "");
+    result[cleanField] = clone[cleanField];
   });
   return result;
 }
@@ -221,8 +226,14 @@ function createDoc(obj, collection) {
     delete copy.save;
     delete copy.populate;
     delete copy.toObject;
+    delete copy.imageData;
+    delete copy.imageContentType;
+    delete copy.profilePictureData;
+    delete copy.profilePictureContentType;
     return copy;
   };
+
+  doc.toJSON = doc.toObject;
 
   return doc;
 }
@@ -497,6 +508,12 @@ const MemoryUser = {
     );
   },
 
+  async findByIdWithProfilePicture(id) {
+    const idStr = id?._id ? id._id.toString() : id?.toString();
+    const user = store.users.find((u) => u._id.toString() === idStr);
+    return user || null;
+  },
+
   find(query) {
     return new MemoryQuery(
       new Promise((resolve) => {
@@ -621,6 +638,12 @@ const MemoryPost = {
     );
   },
 
+  async findByIdWithImage(id) {
+    const idStr = id?._id ? id._id.toString() : id?.toString();
+    const post = store.posts.find((p) => p._id.toString() === idStr);
+    return post || null;
+  },
+
   async create(data) {
     const post = createDoc(
       {
@@ -671,8 +694,15 @@ const MemoryPost = {
   async findByIdAndUpdate(id, update) {
     const idStr = id?._id ? id._id.toString() : id?.toString();
     const post = store.posts.find((p) => p._id.toString() === idStr);
-    if (post && update?.$inc?.commentsCount) {
+    if (!post) return null;
+    if (update?.$inc?.commentsCount) {
       post.commentsCount = Math.max(0, (post.commentsCount || 0) + update.$inc.commentsCount);
+    }
+    const actualUpdate = update?.$set ? { ...update.$set } : { ...update };
+    delete actualUpdate.$inc;
+    delete actualUpdate.$set;
+    if (Object.keys(actualUpdate).length > 0) {
+      Object.assign(post, actualUpdate, { updatedAt: new Date() });
     }
     return post;
   },
@@ -961,6 +991,12 @@ const MemoryEvent = {
     );
   },
 
+  async findByIdWithImage(id) {
+    const idStr = (id?._id ? id._id : id)?.toString();
+    const event = (store.events || []).find((e) => e._id.toString() === idStr);
+    return event || null;
+  },
+
   async findByIdAndDelete(id) {
     const idStr = (id?._id ? id._id : id)?.toString();
     const idx = (store.events || []).findIndex((e) => e._id.toString() === idStr);
@@ -1005,6 +1041,14 @@ const MemoryEvent = {
 };
 
 // Memory Lost & Found Model
+const sanitizeLostFoundDoc = (item) => {
+  if (!item) return item;
+  const clone = { ...item };
+  delete clone.imageData;
+  delete clone.imageContentType;
+  return clone;
+};
+
 const MemoryLostFound = {
   find(query) {
     return new MemoryQuery(
@@ -1037,7 +1081,7 @@ const MemoryLostFound = {
             });
           });
         }
-        resolve(results);
+        resolve(results.map(sanitizeLostFoundDoc));
       })
     );
   },
@@ -1049,9 +1093,17 @@ const MemoryLostFound = {
         const item = (store.lostFound || []).find(
           (lf) => lf._id.toString() === idStr
         );
-        resolve(item || null);
+        resolve(item ? sanitizeLostFoundDoc(item) : null);
       })
     );
+  },
+
+  async findByIdWithImage(id) {
+    const idStr = (id?._id ? id._id : id)?.toString();
+    const item = (store.lostFound || []).find(
+      (lf) => lf._id.toString() === idStr
+    );
+    return item || null;
   },
 
   async findByIdAndUpdate(id, update) {
@@ -1059,8 +1111,14 @@ const MemoryLostFound = {
     const item = (store.lostFound || []).find((lf) => lf._id.toString() === idStr);
     if (!item) return null;
     const actualUpdate = update.$set ? { ...update.$set } : { ...update };
+    delete actualUpdate.$unset;
     Object.assign(item, actualUpdate, { updatedAt: new Date() });
-    return item;
+    if (update.$unset) {
+      Object.keys(update.$unset).forEach((k) => {
+        delete item[k];
+      });
+    }
+    return sanitizeLostFoundDoc(item);
   },
 
   async findByIdAndDelete(id) {
@@ -1068,7 +1126,7 @@ const MemoryLostFound = {
     const idx = (store.lostFound || []).findIndex((lf) => lf._id.toString() === idStr);
     if (idx !== -1) {
       const [deleted] = store.lostFound.splice(idx, 1);
-      return deleted;
+      return sanitizeLostFoundDoc(deleted);
     }
     return null;
   },

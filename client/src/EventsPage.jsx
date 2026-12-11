@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import API from "./api";
+import { getImageSource } from "./imageUtils";
 import "./events.css";
 
 const CATEGORIES = [
@@ -70,6 +71,7 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [createError, setCreateError] = useState("");
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [failedImages, setFailedImages] = useState({});
 
   const fileInputRef = useRef(null);
   const [newEvent, setNewEvent] = useState({
@@ -285,9 +287,7 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
         formData.append("image", newEvent.imageFile);
       }
 
-      const res = await API.post("/events", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
+      const res = await API.post("/events", formData);
 
       setShowCreateModal(false);
       setNewEvent({
@@ -330,11 +330,8 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
     }
   };
 
-  // Helper for image src
-  const getImageSource = (url) => {
-    if (!url) return "";
-    if (url.startsWith("http://") || url.startsWith("https://")) return url;
-    return `${API.defaults.baseURL.replace(/\/api$/, "")}${url}`;
+  const markImageFailed = (key) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
 
   return (
@@ -367,11 +364,12 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
             <div className="event-detail-card" id={`event-detail-${eventDetail._id}`}>
               {/* Hero Banner */}
               <div className="event-detail-hero">
-                {eventDetail.image ? (
+                {eventDetail.image && !failedImages[`detail-${eventDetail._id}-${eventDetail.image}`] ? (
                   <img
                     src={getImageSource(eventDetail.image)}
                     alt={eventDetail.title}
                     className="event-detail-hero-img"
+                    onError={() => markImageFailed(`detail-${eventDetail._id}-${eventDetail.image}`)}
                   />
                 ) : (
                   <div className="event-detail-hero-fallback">
@@ -555,10 +553,16 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
                       }}
                     >
                       <div className="organizer-avatar">
-                        {eventDetail.organizer.profilePicture ? (
+                        {eventDetail.organizer.profilePicture &&
+                        !failedImages[`org-${eventDetail.organizer._id}-${eventDetail.organizer.profilePicture}`] ? (
                           <img
                             src={getImageSource(eventDetail.organizer.profilePicture)}
                             alt={eventDetail.organizer.name}
+                            onError={() =>
+                              markImageFailed(
+                                `org-${eventDetail.organizer._id}-${eventDetail.organizer.profilePicture}`
+                              )
+                            }
                           />
                         ) : (
                           eventDetail.organizer.name?.charAt(0).toUpperCase() || "O"
@@ -598,8 +602,15 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
                             }}
                           >
                             <div className="attendee-avatar">
-                              {attendee?.profilePicture ? (
-                                <img src={getImageSource(attendee.profilePicture)} alt={name} />
+                              {attendee?.profilePicture &&
+                              !failedImages[`att-${attId}-${attendee.profilePicture}`] ? (
+                                <img
+                                  src={getImageSource(attendee.profilePicture)}
+                                  alt={name}
+                                  onError={() =>
+                                    markImageFailed(`att-${attId}-${attendee.profilePicture}`)
+                                  }
+                                />
                               ) : (
                                 name.charAt(0).toUpperCase()
                               )}
@@ -809,11 +820,12 @@ export default function EventsPage({ currentUser, onAuthorClick, onBack }) {
                   >
                     {/* Media / Header Banner */}
                     <div className="event-card-media">
-                      {event.image ? (
+                      {event.image && !failedImages[`card-${event._id}-${event.image}`] ? (
                         <img
                           src={getImageSource(event.image)}
                           alt={event.title}
                           className="event-card-img"
+                          onError={() => markImageFailed(`card-${event._id}-${event.image}`)}
                         />
                       ) : (
                         <div className="event-card-media-fallback">

@@ -1,5 +1,10 @@
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
+const {
+  readUploadedFileBuffer,
+  parseDataUrlImage,
+  sendStoredImage,
+} = require("../utils/imageStorage");
 
 const getMyProfile = async (req, res) => {
   try {
@@ -72,18 +77,26 @@ const updateProfile = async (req, res) => {
 
 const uploadProfilePicture = async (req, res) => {
   try {
-    if (!req.file) {
+    const uploadedFile = readUploadedFileBuffer(req.file);
+    const dataUrlImage = !uploadedFile
+      ? parseDataUrlImage(req.body?.profilePicture || req.body?.image)
+      : null;
+    const inlineBinary = uploadedFile || dataUrlImage;
+
+    if (!inlineBinary || !inlineBinary.buffer?.length) {
       return res.status(400).json({ message: "Please select an image to upload." });
     }
 
-    const imageUrl = `/uploads/posts/${req.file.filename}`;
     const user = await User.findById(req.user._id);
 
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
 
+    const imageUrl = `/api/users/${user._id}/profile-picture?v=${Date.now()}`;
     user.profilePicture = imageUrl;
+    user.profilePictureData = inlineBinary.buffer;
+    user.profilePictureContentType = inlineBinary.contentType;
     await user.save();
 
     const updatedUser = await User.findById(user._id).select("-password");
@@ -108,6 +121,8 @@ const removeProfilePicture = async (req, res) => {
     }
 
     user.profilePicture = "";
+    user.profilePictureData = null;
+    user.profilePictureContentType = "";
     await user.save();
 
     const updatedUser = await User.findById(user._id).select("-password");
@@ -123,22 +138,46 @@ const removeProfilePicture = async (req, res) => {
   }
 };
 
+const getProfilePicture = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const user = await (
+      typeof User.findByIdWithProfilePicture === "function"
+        ? User.findByIdWithProfilePicture(id)
+        : User.findById(id).select("+profilePictureData +profilePictureContentType profilePicture")
+    );
+
+    return sendStoredImage(res, user, {
+      dataField: "profilePictureData",
+      typeField: "profilePictureContentType",
+      urlField: "profilePicture",
+    });
+  } catch (error) {
+    if (error.name !== "CastError") {
+      console.error("Get Profile Picture Error:", error);
+    }
+    return res.status(404).json({ message: "Image not found." });
+  }
+};
+
 
 const searchUsers = async (req, res) => {
   try {
-    const query = req.query.q?.trim();
+    const rawQuery = typeof req.query.q === "string" ? req.query.q.trim() : "";
 
-    if (!query) {
+    if (!rawQuery) {
       return res.status(200).json({ users: [] });
     }
 
+    const escapedQuery = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
     const users = await User.find({
       $or: [
-        { name: { $regex: query, $options: "i" } },
-        { email: { $regex: query, $options: "i" } },
+        { name: { $regex: escapedQuery, $options: "i" } },
+        { email: { $regex: escapedQuery, $options: "i" } },
       ],
     })
-      .select("name email role college branch year")
+      .select("name email role college branch year profilePicture")
       .limit(20);
 
     res.status(200).json({ users });
@@ -193,6 +232,17 @@ const changePassword = async (req, res) => {
 const deleteAccount = async (req, res) => {
   try {
     const userId = req.user._id;
+
+    // Prevent deleting the only remaining administrator account
+    if (req.user.role === "admin") {
+      const adminCount = await User.countDocuments({ role: "admin" });
+      if (adminCount <= 1) {
+        return res.status(400).json({
+          message: "Cannot delete the only remaining administrator account on the platform.",
+        });
+      }
+    }
+
     const user = await User.findByIdAndDelete(userId);
 
     if (!user) {
@@ -212,6 +262,7 @@ module.exports = {
   getMyProfile,
   searchUsers,
   getUserProfile,
+  getProfilePicture,
   updateProfile,
   uploadProfilePicture,
   removeProfilePicture,

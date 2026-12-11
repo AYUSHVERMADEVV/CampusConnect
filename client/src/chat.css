@@ -1,5 +1,5 @@
 /* ===================================================
-   CampusConnect - Private Messaging / Chat Styling
+   Campus Hub - Private Messaging / Chat Styling
    =================================================== */
 
 .chat-page {
@@ -80,6 +80,30 @@
   gap: 12px;
 }
 
+.chat-user-profile-btn {
+  background: transparent;
+  border: none;
+  padding: 5px 10px 5px 5px;
+  margin: -5px 0 -5px -5px;
+  border-radius: 12px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.15s ease;
+}
+
+.chat-user-profile-btn:hover:not(:disabled) {
+  background: #f5f2fc;
+}
+
+.chat-user-profile-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.chat-user-profile-btn:disabled {
+  cursor: default;
+}
+
 .chat-avatar {
   width: 44px;
   height: 44px;
@@ -93,6 +117,13 @@
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(99, 85, 216, 0.25);
   flex-shrink: 0;
+  overflow: hidden;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.chat-user-profile-btn:hover:not(:disabled) .chat-avatar {
+  transform: scale(1.04);
+  box-shadow: 0 4px 12px rgba(99, 85, 216, 0.34);
 }
 
 .chat-user-meta h2 {

@@ -47,6 +47,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    profilePictureData: {
+      type: Buffer,
+      select: false,
+    },
+    profilePictureContentType: {
+      type: String,
+      default: "",
+      select: false,
+    },
 
     bio: {
       type: String,

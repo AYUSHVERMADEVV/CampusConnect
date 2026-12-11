@@ -66,6 +66,15 @@ const eventSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    imageData: {
+      type: Buffer,
+      select: false,
+    },
+    imageContentType: {
+      type: String,
+      default: "",
+      select: false,
+    },
     college: {
       type: String,
       default: "",

@@ -32,6 +32,15 @@ const postSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    imageData: {
+      type: Buffer,
+      select: false,
+    },
+    imageContentType: {
+      type: String,
+      default: "",
+      select: false,
+    },
 
     likes: [
       {

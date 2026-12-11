@@ -2,6 +2,12 @@ const Post = require("../models/Post");
 const Comment = require("../models/Comment");
 const Community = require("../models/Community");
 const { createNotification } = require("./notificationController");
+const {
+  readUploadedFileBuffer,
+  parseDataUrlImage,
+  sanitizeExternalImageUrl,
+  sendStoredImage,
+} = require("../utils/imageStorage");
 
 const createPost = async (req, res) => {
   try {
@@ -37,20 +43,43 @@ const createPost = async (req, res) => {
       communityId = communityDoc._id;
     }
 
+    const uploadedFile = readUploadedFileBuffer(req.file);
+    const dataUrlImage = !uploadedFile
+      ? parseDataUrlImage(req.body.imageUrl || req.body.image)
+      : null;
+    const inlineBinary = uploadedFile || dataUrlImage;
+    const externalUrl = inlineBinary
+      ? ""
+      : sanitizeExternalImageUrl(req.body.imageUrl || req.body.image, "/api/posts/");
+
     const post = await Post.create({
       title,
       content,
       category: category || "general",
       community: communityId,
-      imageUrl: req.file ? `/uploads/posts/${req.file.filename}` : "",
+      imageUrl: externalUrl,
+      ...(inlineBinary
+        ? {
+            imageData: inlineBinary.buffer,
+            imageContentType: inlineBinary.contentType,
+          }
+        : {}),
       author: req.user._id,
     });
 
-    await post.populate("author", "name email role");
+    if (inlineBinary) {
+      const storedUrl = `/api/posts/${post._id}/image`;
+      await Post.findByIdAndUpdate(post._id, { imageUrl: storedUrl });
+      post.imageUrl = storedUrl;
+    }
+
+    const populatedPost = await Post.findById(post._id)
+      .populate("author", "name email role profilePicture")
+      .populate("community", "name category type avatar");
 
     res.status(201).json({
       message: "Post created successfully",
-      post,
+      post: populatedPost || post,
     });
   } catch (error) {
     console.error("Create Post Error:", error.message);
@@ -62,20 +91,22 @@ const createPost = async (req, res) => {
 };
 const searchPosts = async (req, res) => {
   try {
-    const query = req.query.q?.trim();
+    const rawQuery = typeof req.query.q === "string" ? req.query.q.trim() : "";
 
-    if (!query) {
+    if (!rawQuery) {
       return res.status(200).json({ posts: [] });
     }
 
+    const escapedQuery = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
     const posts = await Post.find({
       $or: [
-        { title: { $regex: query, $options: "i" } },
-        { content: { $regex: query, $options: "i" } },
-        { category: { $regex: query, $options: "i" } },
+        { title: { $regex: escapedQuery, $options: "i" } },
+        { content: { $regex: escapedQuery, $options: "i" } },
+        { category: { $regex: escapedQuery, $options: "i" } },
       ],
     })
-      .populate("author", "name email role")
+      .populate("author", "name email role profilePicture")
       .sort({ createdAt: -1 })
       .limit(20);
 
@@ -150,7 +181,7 @@ const getSinglePost = async (req, res) => {
     const { id } = req.params;
 
     const post = await Post.findById(id)
-      .populate("author", "name email role");
+      .populate("author", "name email role profilePicture");
 
     if (!post) {
       return res.status(404).json({
@@ -167,6 +198,28 @@ const getSinglePost = async (req, res) => {
     res.status(500).json({
       message: "Server error",
     });
+  }
+};
+
+const getPostImage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const post = await (
+      typeof Post.findByIdWithImage === "function"
+        ? Post.findByIdWithImage(id)
+        : Post.findById(id).select("+imageData +imageContentType imageUrl")
+    );
+
+    return sendStoredImage(res, post, {
+      dataField: "imageData",
+      typeField: "imageContentType",
+      urlField: "imageUrl",
+    });
+  } catch (error) {
+    if (error.name !== "CastError") {
+      console.error("Get Post Image Error:", error.message);
+    }
+    return res.status(404).json({ message: "Image not found." });
   }
 };
 
@@ -262,23 +315,18 @@ const toggleSavePost = async (req, res) => {
     });
   } 
   catch (error) {
-  console.error("SAVE ERROR:", error);
-  console.error("STATUS:", error.response?.status);
-  console.error("DATA:", error.response?.data);
-
-  alert(
-    error.response?.data?.message ||
-    error.message ||
-    "Unable to save post. Please try again."
-  );
-}
+    console.error("Toggle Save Post Error:", error.message);
+    res.status(500).json({
+      message: "Unable to save post. Please try again.",
+    });
+  }
 };
 const getSavedPosts = async (req, res) => {
   try {
     const posts = await Post.find({
       savedBy: req.user._id,
     })
-      .populate("author", "name email role")
+      .populate("author", "name email role profilePicture")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -364,7 +412,7 @@ const updatePost = async (req, res) => {
 
     await post.save();
 
-    await post.populate("author", "name email role");
+    await post.populate("author", "name email role profilePicture");
 
     res.status(200).json({
       message: "Post updated successfully",
@@ -382,11 +430,11 @@ module.exports = {
   createPost,
   getPosts,
   getSinglePost,
+  getPostImage,
   toggleLikePost,
   toggleSavePost,
   searchPosts,
   getSavedPosts,
   deletePost,
   updatePost,
-
 };
