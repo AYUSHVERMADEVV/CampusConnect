@@ -1,5 +1,7 @@
 const Message = require("../models/Message");
+const User = require("../models/User");
 const { createNotification } = require("./notificationController");
+const { emitToUser } = require("../realtime");
 
 // Send a message
 const sendMessage = async (req, res) => {
@@ -12,15 +14,22 @@ const sendMessage = async (req, res) => {
       });
     }
 
-    if (receiver === req.user._id.toString()) {
+    if (receiver.toString() === req.user._id.toString()) {
       return res.status(400).json({
         message: "You cannot send a message to yourself.",
       });
     }
 
+    const receiverUser = await User.findById(receiver).select("_id name email role profilePicture");
+    if (!receiverUser) {
+      return res.status(404).json({
+        message: "Recipient user not found.",
+      });
+    }
+
     const message = await Message.create({
       sender: req.user._id,
-      receiver,
+      receiver: receiverUser._id,
       content: content.trim(),
     });
 
@@ -28,8 +37,16 @@ const sendMessage = async (req, res) => {
       .populate("sender", "name email role profilePicture")
       .populate("receiver", "name email role profilePicture");
 
+    const messagePayload =
+      typeof populatedMessage?.toObject === "function"
+        ? populatedMessage.toObject()
+        : populatedMessage;
+
+    emitToUser(receiverUser._id, "message:new", { message: messagePayload });
+    emitToUser(req.user._id, "message:new", { message: messagePayload });
+
     createNotification({
-      recipient: receiver,
+      recipient: receiverUser._id,
       sender: req.user._id,
       type: "message",
       message: message._id,
@@ -55,7 +72,7 @@ const getConversation = async (req, res) => {
 
     // Mark incoming unread messages from this partner as read
     try {
-      await Message.updateMany(
+      const readResult = await Message.updateMany(
         {
           receiver: currentUserId,
           sender: userId,
@@ -65,6 +82,12 @@ const getConversation = async (req, res) => {
           $set: { isRead: true },
         }
       );
+      if ((readResult?.modifiedCount || readResult?.nModified || 0) > 0) {
+        emitToUser(userId, "messages:read", {
+          readerId: currentUserId,
+          partnerId: userId,
+        });
+      }
     } catch (readErr) {
       console.warn("Could not mark messages as read in getConversation:", readErr.message);
     }
@@ -119,10 +142,18 @@ const markConversationAsRead = async (req, res) => {
       }
     );
 
+    const modifiedCount = result?.modifiedCount || result?.nModified || 0;
+    if (modifiedCount > 0) {
+      emitToUser(partnerId, "messages:read", {
+        readerId: currentUserId,
+        partnerId,
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: "Messages marked as read successfully.",
-      modifiedCount: result?.modifiedCount || result?.nModified || 0,
+      modifiedCount,
     });
   } catch (error) {
     console.error("Mark Messages Read Error:", error);

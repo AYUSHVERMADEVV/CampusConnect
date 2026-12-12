@@ -92,6 +92,16 @@
   margin-top: auto
 }
 
+.mobile-profile-btn {
+  display: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 50%;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
 .settings {
   width: 100%;
   margin-bottom: 16px
@@ -965,6 +975,12 @@
   .main-nav button span,
   .sidebar-bottom {
     display: none;
+  }
+
+  .mobile-profile-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .main-nav button.active {
@@ -2618,9 +2634,14 @@
 }
 
 .user-avatar-container.has-initials {
+  background: linear-gradient(135deg, #ad8bff, #5730bb);
   color: #ffffff;
   font-weight: 700;
   user-select: none;
+}
+
+.user-avatar-container.has-image {
+  background: transparent;
 }
 
 .user-avatar-img {

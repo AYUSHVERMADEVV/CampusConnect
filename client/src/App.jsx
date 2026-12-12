@@ -15,6 +15,14 @@ import NotificationPanel from "./NotificationPanel";
 import SettingsPage from "./SettingsPage";
 import AdminDashboardPage from "./AdminDashboardPage";
 
+const NIGHT_GREETINGS = [
+  "Welcome",
+  "Welcome back",
+  "Hey there",
+  "Good to see you",
+  "Hello again",
+];
+
 function getIndiaGreeting() {
   try {
     const formatter = new Intl.DateTimeFormat("en-US", {
@@ -37,10 +45,12 @@ function getIndiaGreeting() {
     } else if (totalMinutes >= 17 * 60 && totalMinutes < 21 * 60) {
       return "Good evening";
     } else {
-      return "Good night";
+      return NIGHT_GREETINGS[
+        Math.floor(Math.random() * NIGHT_GREETINGS.length)
+      ];
     }
   } catch {
-    return "Good day";
+    return "Welcome";
   }
 }
 
@@ -198,14 +208,28 @@ const navItems = [
 ];
 
 const readSession = () => {
-  const token = localStorage.getItem("token");
-  const savedUser = localStorage.getItem("user");
+  let token = sessionStorage.getItem("token");
+  let savedUser = sessionStorage.getItem("user");
+
+  if (!token) {
+    const sharedToken = localStorage.getItem("token");
+    const sharedUser = localStorage.getItem("user");
+    if (sharedToken) {
+      token = sharedToken;
+      savedUser = sharedUser;
+      sessionStorage.setItem("token", sharedToken);
+      if (sharedUser) {
+        sessionStorage.setItem("user", sharedUser);
+      }
+    }
+  }
 
   if (!token) return null;
 
   try {
     return { token, user: savedUser ? JSON.parse(savedUser) : null };
   } catch {
+    sessionStorage.removeItem("user");
     localStorage.removeItem("user");
     return { token, user: null };
   }
@@ -377,9 +401,12 @@ function CommentItem({
   return (
     <div className="comment-thread">
       <div className="comment-item">
-        <div className="avatar avatar-comment">
-          {(comment.author?.name || "U").charAt(0).toUpperCase()}
-        </div>
+        <UserAvatar
+          user={comment.author}
+          name={comment.author?.name || "Campus Student"}
+          className="avatar avatar-comment"
+          size={34}
+        />
 
         <div className="comment-content">
           <div className="comment-meta">
@@ -782,13 +809,18 @@ function Post({
         <div
           className="post-author"
           onClick={() => {
-
-            onAuthorClick?.(post?.author?._id)
-          }
-          }>
-          <div className="avatar avatar-ananya">
-            {authorName.charAt(0).toUpperCase()}
-          </div>
+            const authorId = post?.author?._id || post?.author?.id;
+            if (authorId) {
+              onAuthorClick?.(authorId, post.author);
+            }
+          }}
+        >
+          <UserAvatar
+            user={post?.author}
+            name={authorName}
+            className="avatar avatar-you"
+            size={39}
+          />
 
           <div>
             <strong>{authorName}</strong>
@@ -1163,15 +1195,25 @@ function Post({
 
 function App() {
   const [session, setSession] = useState(readSession);
+  const sessionUserId = session?.user?._id || session?.user?.id;
   const [active, setActive] = useState("Home");
   const [postDraft, setPostDraft] = useState({
     title: "",
     content: "",
     category: "general",
   });
+  const [greeting] = useState(() => getIndiaGreeting());
   const [posted, setPosted] = useState(false);
   const [composerError, setComposerError] = useState("");
   const [isPublishing, setIsPublishing] = useState(false);
+
+  useEffect(() => {
+    if (!posted) return;
+    const timer = setTimeout(() => {
+      setPosted(false);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [posted]);
   const [currentPage, setCurrentPage] = useState("home");
   const [selectedImage, setSelectedImage] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
@@ -1190,49 +1232,36 @@ function App() {
   const [searchResults, setSearchResults] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
 
-  // Sync fresh profile data from server on login / refresh
-  useEffect(() => {
-    if (!session?.token) return;
 
-    API.get("/users/profile")
-      .then((res) => {
-        if (res.data?.user) {
-          const freshUser = res.data.user;
-          setSession((prev) => {
-            if (!prev) return prev;
-            const merged = { ...prev.user, ...freshUser };
-            localStorage.setItem("user", JSON.stringify(merged));
-            return { ...prev, user: merged };
-          });
-        }
-      })
-      .catch((err) => {
-        console.warn("Could not sync user profile:", err.message);
-      });
-  }, [session?.token]);
 
   useEffect(() => {
     document.title = "Campus Hub";
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchUserProfile = async () => {
-      if (!selectedUser) return;
+      if (!selectedUser || !session?.token) return;
 
       try {
         const response = await API.get(`/users/${selectedUser}`);
-        setProfileUser(response.data.user);
+        if (!cancelled && response.data?.user) {
+          setProfileUser(response.data.user);
+        }
       } catch (error) {
         console.error("Failed to fetch user profile:", error);
-        const myId = currentUser?._id || currentUser?.id;
-        if (selectedUser === myId && currentUser) {
-          setProfileUser(currentUser);
+        const myId = (session?.user?._id || session?.user?.id)?.toString();
+        if (!cancelled && selectedUser.toString() === myId && session?.user) {
+          setProfileUser(session.user);
         }
       }
     };
 
     fetchUserProfile();
-  }, [selectedUser]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedUser, session?.token, sessionUserId]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [userSearchResults, setUserSearchResults] = useState([]);
   useEffect(() => {
@@ -1280,6 +1309,32 @@ function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [messagePopups, setMessagePopups] = useState([]);
+  const [toasts, setToasts] = useState([]);
+
+  const currentPageRef = useRef(currentPage);
+  const chatUserRef = useRef(chatUser);
+  const isNotificationsOpenRef = useRef(isNotificationsOpen);
+  const wsRef = useRef(null);
+  const wsConnectedRef = useRef(false);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
+
+  useEffect(() => {
+    chatUserRef.current = chatUser;
+    const activePartnerId = (chatUser?._id || chatUser?.id)?.toString();
+    if (currentPage === "chat" && activePartnerId) {
+      setMessagePopups((prev) =>
+        prev.filter((p) => p.senderId !== activePartnerId)
+      );
+    }
+  }, [chatUser, currentPage]);
+
+  useEffect(() => {
+    isNotificationsOpenRef.current = isNotificationsOpen;
+  }, [isNotificationsOpen]);
 
   const fetchUnreadCount = async () => {
     if (!localStorage.getItem("token")) return;
@@ -1306,13 +1361,233 @@ function App() {
   };
 
   useEffect(() => {
-    if (session) {
+    const handleToast = (event) => {
+      const message = event.detail?.message;
+      const type = event.detail?.type || "info";
+      if (!message) return;
+      const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    };
+    window.addEventListener("campus-toast", handleToast);
+    return () => window.removeEventListener("campus-toast", handleToast);
+  }, []);
+
+  useEffect(() => {
+    if (session?.token) {
       fetchUnreadCount();
-      // Polling every 25 seconds for new notifications
-      const interval = setInterval(fetchUnreadCount, 25000);
+      // Fallback background sync if WebSocket is unavailable
+      const interval = setInterval(() => {
+        if (!wsConnectedRef.current) {
+          fetchUnreadCount();
+        }
+      }, 15000);
       return () => clearInterval(interval);
     }
-  }, [session]);
+  }, [session?.token]);
+
+  // Persistent real-time WebSocket connection for instant messages & notifications
+  useEffect(() => {
+    const token = session?.token;
+    const myId = sessionUserId ? sessionUserId.toString() : "";
+    if (!token) return;
+
+    let cancelled = false;
+    let reconnectTimer = null;
+    let pingTimer = null;
+    let retryMs = 1000;
+    let hasConnectedOnce = false;
+
+    const connect = () => {
+      if (cancelled) return;
+      const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsProtocol}//${window.location.host}/ws`;
+
+      let socket;
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      wsRef.current = socket;
+
+      socket.onopen = () => {
+        if (cancelled) {
+          socket.close();
+          return;
+        }
+        socket.send(JSON.stringify({ type: "auth", token }));
+      };
+
+      socket.onmessage = (event) => {
+        let packet;
+        try {
+          packet = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+
+        const { type, data } = packet || {};
+
+        if (type === "auth:ok") {
+          wsConnectedRef.current = true;
+          retryMs = 1000;
+          if (hasConnectedOnce) {
+            window.dispatchEvent(new CustomEvent("ws-reconnected"));
+            fetchUnreadCount();
+          }
+          hasConnectedOnce = true;
+
+          if (pingTimer) clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: "ping" }));
+            }
+          }, 20000);
+          return;
+        }
+
+        if (type === "message:new" && data?.message) {
+          const msg = data.message;
+          window.dispatchEvent(
+            new CustomEvent("ws-message-new", { detail: msg })
+          );
+
+          const senderObj = msg.sender && typeof msg.sender === "object" ? msg.sender : null;
+          const senderId = (senderObj?._id || senderObj?.id || msg.sender)?.toString() || "";
+          const activePartnerId = (
+            chatUserRef.current?._id || chatUserRef.current?.id
+          )?.toString() || "";
+
+          const isViewingSenderChat =
+            currentPageRef.current === "chat" &&
+            senderId &&
+            activePartnerId === senderId;
+
+          if (senderId && senderId !== myId && !isViewingSenderChat) {
+            const popupId = msg._id || `msg_${Date.now()}`;
+            setMessagePopups((prev) => {
+              if (prev.some((p) => p.id === popupId)) return prev;
+              const nextItem = {
+                id: popupId,
+                senderId,
+                sender: senderObj || { _id: senderId, name: "Campus Student" },
+                content: msg.content || "Sent you a message",
+              };
+              return [...prev.slice(-2), nextItem];
+            });
+            setTimeout(() => {
+              setMessagePopups((prev) => prev.filter((p) => p.id !== popupId));
+            }, 6000);
+
+            fetchUnreadCount();
+            if (isNotificationsOpenRef.current) {
+              fetchNotifications();
+            }
+          }
+          return;
+        }
+
+        if (type === "messages:read" && data) {
+          window.dispatchEvent(
+            new CustomEvent("ws-messages-read", { detail: data })
+          );
+          return;
+        }
+
+        if ((type === "typing:start" || type === "typing:stop") && data?.senderId) {
+          window.dispatchEvent(
+            new CustomEvent("ws-typing", {
+              detail: {
+                senderId: data.senderId,
+                active: type === "typing:start",
+              },
+            })
+          );
+          return;
+        }
+
+        if (type === "notification:new") {
+          fetchUnreadCount();
+          if (isNotificationsOpenRef.current) {
+            fetchNotifications();
+          }
+        }
+      };
+
+      socket.onclose = () => {
+        wsConnectedRef.current = false;
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (!cancelled) {
+          scheduleReconnect();
+        }
+      };
+
+      socket.onerror = () => {
+        wsConnectedRef.current = false;
+      };
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled || reconnectTimer) return;
+      const delay = retryMs;
+      retryMs = Math.min(retryMs * 1.8, 10000);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const handleOutgoingWs = (event) => {
+      const sock = wsRef.current;
+      if (sock && sock.readyState === WebSocket.OPEN && event.detail) {
+        sock.send(JSON.stringify(event.detail));
+      }
+    };
+
+    const handleVisibilityOrOnline = () => {
+      const sock = wsRef.current;
+      if (!sock || sock.readyState === WebSocket.CLOSED) {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        retryMs = 1000;
+        connect();
+      }
+    };
+
+    window.addEventListener("ws-send", handleOutgoingWs);
+    window.addEventListener("online", handleVisibilityOrOnline);
+    window.addEventListener("focus", handleVisibilityOrOnline);
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      wsConnectedRef.current = false;
+      window.removeEventListener("ws-send", handleOutgoingWs);
+      window.removeEventListener("online", handleVisibilityOrOnline);
+      window.removeEventListener("focus", handleVisibilityOrOnline);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pingTimer) clearInterval(pingTimer);
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignore close errors during teardown
+        }
+        wsRef.current = null;
+      }
+    };
+  }, [session?.token, sessionUserId]);
 
   const handleMarkAsRead = async (notificationId) => {
     setNotifications((prev) =>
@@ -1384,31 +1659,169 @@ function App() {
       }
     }
   };
+  const syncAuthorInPosts = (updatedUser) => {
+    const targetId = (updatedUser?._id || updatedUser?.id)?.toString();
+    if (!targetId) return;
+
+    const patchList = (list) =>
+      list.map((post) => {
+        const authorObj = post?.author && typeof post.author === "object" ? post.author : null;
+        const postAuthorId = (authorObj?._id || authorObj?.id || post?.author)?.toString();
+        if (postAuthorId !== targetId) return post;
+        return {
+          ...post,
+          author: {
+            ...(authorObj || {}),
+            _id: authorObj?._id || targetId,
+            name: updatedUser.name ?? authorObj?.name,
+            role: updatedUser.role ?? authorObj?.role,
+            profilePicture: updatedUser.profilePicture ?? "",
+          },
+        };
+      });
+
+    setPosts(patchList);
+    setSavedPosts(patchList);
+    setSearchResults(patchList);
+  };
+
+  // Sync fresh profile data from server on login / refresh
+  useEffect(() => {
+    if (!session?.token) return;
+
+    API.get("/users/profile")
+      .then((res) => {
+        if (res.data?.user) {
+          const freshUser = res.data.user;
+          setSession((prev) => {
+            if (!prev) return prev;
+            const prevId = (prev.user?._id || prev.user?.id)?.toString();
+            const freshId = (freshUser?._id || freshUser?.id)?.toString();
+            const merged =
+              prevId && freshId && prevId !== freshId
+                ? freshUser
+                : { ...prev.user, ...freshUser };
+            const serialized = JSON.stringify(merged);
+            sessionStorage.setItem("user", serialized);
+            if (!localStorage.getItem("token") || localStorage.getItem("token") === prev.token) {
+              localStorage.setItem("user", serialized);
+            }
+            return { ...prev, user: merged };
+          });
+          syncAuthorInPosts(freshUser);
+        }
+      })
+      .catch((err) => {
+        console.warn("Could not sync user profile:", err.message);
+      });
+  }, [session?.token]);
+
+  const handlePostDeleted = (deletedPostId) => {
+    setPosts((current) => current.filter((p) => p._id !== deletedPostId));
+    setSavedPosts((current) => current.filter((p) => p._id !== deletedPostId));
+    setSearchResults((current) => current.filter((p) => p._id !== deletedPostId));
+  };
+
+  const handlePostUpdated = (updatedPost) => {
+    const mergeUpdated = (list) =>
+      list.map((p) => (p._id === updatedPost._id ? { ...p, ...updatedPost } : p));
+    setPosts(mergeUpdated);
+    setSavedPosts(mergeUpdated);
+    setSearchResults(mergeUpdated);
+  };
+
+  const resetTransientUserState = () => {
+    setPosts([]);
+    setSavedPosts([]);
+    setNotifications([]);
+    setUnreadCount(0);
+    setIsNotificationsOpen(false);
+    setProfileUser(null);
+    setSelectedUser(null);
+    setChatUser(null);
+    setSearchQuery("");
+    setSearchResults([]);
+    setUserSearchResults([]);
+    setPosted(false);
+    setComposerError("");
+    setMessagePopups([]);
+    setCurrentPage("home");
+    setActive("Home");
+  };
+
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
   useEffect(() => {
     const clearExpiredSession = () => {
       window.location.hash = "login";
+      resetTransientUserState();
       setSession(null);
     };
+
+    const syncFromStorage = () => {
+      // If this tab already has its own pinned sessionStorage token, do NOT let another tab's login overwrite it
+      const pinnedToken = sessionStorage.getItem("token");
+      if (pinnedToken) return;
+
+      const nextSession = readSession();
+      const prev = sessionRef.current;
+      const prevToken = prev?.token || null;
+      const nextToken = nextSession?.token || null;
+      if (prevToken !== nextToken) {
+        resetTransientUserState();
+        setSession(nextSession);
+        return;
+      }
+      const prevUserJson = JSON.stringify(prev?.user || null);
+      const nextUserJson = JSON.stringify(nextSession?.user || null);
+      if (prevUserJson !== nextUserJson) {
+        setSession(nextSession);
+      }
+    };
+
+    const handleStorageChange = (event) => {
+      if (event.key === null || event.key === "token" || event.key === "user") {
+        syncFromStorage();
+      }
+    };
+
     window.addEventListener("session-expired", clearExpiredSession);
-    return () => window.removeEventListener("session-expired", clearExpiredSession);
+    window.addEventListener("storage", handleStorageChange);
+    return () => {
+      window.removeEventListener("session-expired", clearExpiredSession);
+      window.removeEventListener("storage", handleStorageChange);
+    };
   }, []);
 
   const authenticate = ({ token, user }) => {
+    resetTransientUserState();
+    const serializedUser = JSON.stringify(user);
+    sessionStorage.setItem("token", token);
+    sessionStorage.setItem("user", serializedUser);
     localStorage.setItem("token", token);
-    localStorage.setItem("user", JSON.stringify(user));
+    localStorage.setItem("user", serializedUser);
     window.location.hash = "dashboard";
     setSession({ token, user });
   };
 
   const logout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    const activeToken = sessionStorage.getItem("token");
+    sessionStorage.removeItem("token");
+    sessionStorage.removeItem("user");
+    if (!activeToken || localStorage.getItem("token") === activeToken) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+    }
     window.location.hash = "login";
+    resetTransientUserState();
     setSession(null);
   };
 
   useEffect(() => {
-    if (!session) return;
+    if (!session?.token) return;
 
     const fetchPosts = async () => {
       try {
@@ -1430,7 +1843,7 @@ function App() {
     };
 
     fetchPosts();
-  }, [session]);
+  }, [session?.token, sessionUserId]);
   const fetchSavedPosts = async () => {
     try {
       setLoadingSavedPosts(true);
@@ -1557,10 +1970,16 @@ function App() {
       }
 
       const response = await API.post("/posts", formData);
+      const createdPost = response.data.post || {};
+      const resolvedAuthor =
+        createdPost.author && typeof createdPost.author === "object"
+          ? createdPost.author
+          : currentUser;
 
       const newPost = {
-        ...response.data.post,
-        likesCount: response.data.post.likes?.length || 0,
+        ...createdPost,
+        author: resolvedAuthor,
+        likesCount: createdPost.likes?.length || 0,
         isLiked: false,
       };
 
@@ -1583,6 +2002,21 @@ function App() {
   }
 
   const currentUser = session.user || { name: "Campus Student", role: "student" };
+
+  const openUserProfile = (userId, previewUser = null) => {
+    const normalizedId = (userId?._id || userId?.id || userId)?.toString();
+    if (!normalizedId) return;
+    const myId = (currentUser?._id || currentUser?.id)?.toString();
+    setIsNotificationsOpen(false);
+    setActive("");
+    setCurrentPage("profile");
+    if (myId && normalizedId === myId) {
+      setProfileUser(currentUser);
+    } else {
+      setProfileUser(previewUser || null);
+    }
+    setSelectedUser(normalizedId);
+  };
 
   return (
     <div className="app-shell">
@@ -1650,14 +2084,24 @@ function App() {
           })}
         </nav>
 
+        <button
+          type="button"
+          className="mobile-profile-btn"
+          onClick={() => openUserProfile(currentUser._id || currentUser.id, currentUser)}
+          title={`${currentUser.name} (${currentUser.role || "student"})`}
+          aria-label="View my profile"
+        >
+          <UserAvatar
+            user={currentUser}
+            className="avatar avatar-you"
+            size={34}
+          />
+        </button>
+
         <div className="sidebar-bottom">
           <div
             className="mini-profile"
-            onClick={() => {
-              setSelectedUser(currentUser._id || currentUser.id);
-              setCurrentPage("profile");
-              setActive("");
-            }}
+            onClick={() => openUserProfile(currentUser._id || currentUser.id, currentUser)}
             style={{ cursor: "pointer" }}
             title="View Profile"
           >
@@ -1747,24 +2191,31 @@ function App() {
 
         {currentPage === "chat" ? (
           <ChatPage
+            key={
+              (chatUser?._id ||
+                chatUser?.id ||
+                profileUser?._id ||
+                profileUser?.id ||
+                "chat")
+            }
             chatUser={chatUser || profileUser}
             currentUser={currentUser}
             onBack={() => {
               setCurrentPage(chatReturnPage || "messages");
             }}
             onProfileClick={(userId, userPreview) => {
-              if (!userId) return;
-              if (!profileUser || (profileUser._id || profileUser.id) !== userId) {
-                setProfileUser(userPreview || null);
-              }
-              setSelectedUser(userId);
-              setCurrentPage("profile");
-              setActive("");
+              openUserProfile(userId, userPreview);
             }}
           />
         ) : currentPage === "profile" || (selectedUser && profileUser) ? (
           <ProfilePage
-            profileUser={profileUser || (selectedUser === (currentUser?._id || currentUser?.id) ? currentUser : null)}
+            key={selectedUser || "me"}
+            profileUser={
+              profileUser ||
+              (selectedUser === (currentUser?._id || currentUser?.id)
+                ? currentUser
+                : null)
+            }
             currentUser={currentUser}
             posts={posts}
             getImageSource={getImageSource}
@@ -1785,13 +2236,19 @@ function App() {
               setSession((prev) => {
                 if (!prev) return prev;
                 const nextUser = { ...prev.user, ...updatedUser };
-                localStorage.setItem("user", JSON.stringify(nextUser));
+                const serialized = JSON.stringify(nextUser);
+                sessionStorage.setItem("user", serialized);
+                if (!localStorage.getItem("token") || localStorage.getItem("token") === prev.token) {
+                  localStorage.setItem("user", serialized);
+                }
                 return { ...prev, user: nextUser };
               });
+              syncAuthorInPosts(updatedUser);
             }}
           />
         ) : currentPage === "messages" ? (
           <MessagesPage
+            currentUser={currentUser}
             onSelectConversation={(user) => {
               setChatUser(user);
               setChatReturnPage("messages");
@@ -1819,9 +2276,8 @@ function App() {
           <CommunitiesPage
             currentUser={currentUser}
             PostComponent={Post}
-            onAuthorClick={(userId) => {
-              setSelectedUser(userId);
-              setCurrentPage("profile");
+            onAuthorClick={(userId, userPreview) => {
+              openUserProfile(userId, userPreview);
             }}
             onBack={() => {
               setCurrentPage("home");
@@ -1831,9 +2287,8 @@ function App() {
         ) : currentPage === "events" ? (
           <EventsPage
             currentUser={currentUser}
-            onAuthorClick={(userId) => {
-              setSelectedUser(userId);
-              setCurrentPage("profile");
+            onAuthorClick={(userId, userPreview) => {
+              openUserProfile(userId, userPreview);
             }}
             onBack={() => {
               setCurrentPage("home");
@@ -1863,10 +2318,11 @@ function App() {
                   <Post
                     key={post._id}
                     post={post}
-                    onAuthorClick={(userId) => {
-                      setSelectedUser(userId);
-                      setCurrentPage("profile");
+                    onAuthorClick={(userId, userPreview) => {
+                      openUserProfile(userId, userPreview);
                     }}
+                    onPostDeleted={handlePostDeleted}
+                    onPostUpdated={handlePostUpdated}
                   />
                 ))
               ) : (
@@ -1884,9 +2340,7 @@ function App() {
           <SettingsPage
             currentUser={currentUser}
             onNavigateToProfile={() => {
-              setSelectedUser(currentUser?._id || currentUser?.id);
-              setCurrentPage("profile");
-              setActive("");
+              openUserProfile(currentUser?._id || currentUser?.id, currentUser);
             }}
             onOpenNotifications={() => {
               setIsNotificationsOpen(true);
@@ -1905,8 +2359,7 @@ function App() {
               setActive("Home");
             }}
             onNavigateToProfile={(userId) => {
-              setSelectedUser(userId);
-              setCurrentPage("profile");
+              openUserProfile(userId);
             }}
           />
         ) : (
@@ -1940,11 +2393,7 @@ function App() {
                         <div
                           className="person-card"
                           key={user._id}
-                          onClick={() => {
-
-                            setSelectedUser(user._id);
-                            setCurrentPage("profile");
-                          }}
+                          onClick={() => openUserProfile(user._id, user)}
                         >
                           <UserAvatar
                             user={user}
@@ -1967,10 +2416,11 @@ function App() {
                     <Post
                       key={post._id}
                       post={post}
-                      onAuthorClick={(userId) => {
-                        setSelectedUser(userId);
-                        setCurrentPage("profile");
+                      onAuthorClick={(userId, userPreview) => {
+                        openUserProfile(userId, userPreview);
                       }}
+                      onPostDeleted={handlePostDeleted}
+                      onPostUpdated={handlePostUpdated}
                     />
                   ))}
               </section>
@@ -1980,7 +2430,9 @@ function App() {
                 <div>
                   <p className="eyebrow">STUDENT COMMUNITY</p>
                   <h1>
-                    {getIndiaGreeting()}, {currentUser.name.split(" ")[0]} <span>✦</span>
+                    {greeting},{" "}
+                    {(currentUser.name || "Student").trim().split(/\s+/)[0]}{" "}
+                    <span>✦</span>
                   </h1>
                   <p className="subheading">
                     Here's what's happening around your campus.
@@ -2093,7 +2545,11 @@ function App() {
             )}
             {posted && (
               <div className="new-post">
-                <div className="avatar avatar-you">A</div>
+                <UserAvatar
+                  user={currentUser}
+                  className="avatar avatar-you"
+                  size={39}
+                />
 
                 <div>
                   <strong>Your post is live!</strong>
@@ -2146,9 +2602,11 @@ function App() {
                     <Post
                       key={post._id}
                       post={post}
-                      onAuthorClick={(userId) => {
-                        setSelectedUser(userId);
+                      onAuthorClick={(userId, userPreview) => {
+                        openUserProfile(userId, userPreview);
                       }}
+                      onPostDeleted={handlePostDeleted}
+                      onPostUpdated={handlePostUpdated}
                     />
                   ))
                 ) : (
@@ -2168,11 +2626,15 @@ function App() {
                   !postError &&
                   posts.length > 0 && (
                     posts.map((post) => (
-                      <Post key={post._id} post={post}
-                        onAuthorClick={(userId) => {
-                          setSelectedUser(userId);
-                          setCurrentPage("profile");
-                        }} />
+                      <Post
+                        key={post._id}
+                        post={post}
+                        onAuthorClick={(userId, userPreview) => {
+                          openUserProfile(userId, userPreview);
+                        }}
+                        onPostDeleted={handlePostDeleted}
+                        onPostUpdated={handlePostUpdated}
+                      />
                     ))
                   )}
 
@@ -2190,6 +2652,97 @@ function App() {
         )}
 
       </main>
+
+      {messagePopups.length > 0 && (
+        <div className="message-popup-stack" aria-live="polite">
+          {messagePopups.map((popup) => (
+            <div
+              key={popup.id}
+              className="message-popup-card"
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                setMessagePopups((prev) => prev.filter((p) => p.id !== popup.id));
+                setChatUser(popup.sender);
+                setChatReturnPage(currentPage === "home" ? "home" : "messages");
+                setCurrentPage("chat");
+                setActive("Messages");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setMessagePopups((prev) => prev.filter((p) => p.id !== popup.id));
+                  setChatUser(popup.sender);
+                  setChatReturnPage(currentPage === "home" ? "home" : "messages");
+                  setCurrentPage("chat");
+                  setActive("Messages");
+                }
+              }}
+            >
+              <div className="message-popup-avatar-wrap">
+                <UserAvatar
+                  user={popup.sender}
+                  className="message-popup-avatar"
+                  size={42}
+                />
+                <span className="message-popup-online-dot" />
+              </div>
+
+              <div className="message-popup-body">
+                <div className="message-popup-head">
+                  <span className="message-popup-sender">
+                    {popup.sender?.name || "Campus Student"}
+                  </span>
+                  <span className="message-popup-tag">New message</span>
+                </div>
+                <p className="message-popup-preview">{popup.content}</p>
+                <span className="message-popup-cta">Click to reply →</span>
+              </div>
+
+              <button
+                type="button"
+                className="message-popup-close"
+                aria-label="Dismiss message popup"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMessagePopups((prev) => prev.filter((p) => p.id !== popup.id));
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {toasts.length > 0 && (
+        <div className="campus-toast-container" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`campus-toast campus-toast-${toast.type}`}>
+              <span className="campus-toast-icon">
+                {toast.type === "success"
+                  ? "✓"
+                  : toast.type === "error"
+                  ? "!"
+                  : toast.type === "warning"
+                  ? "!"
+                  : "i"}
+              </span>
+              <span className="campus-toast-msg">{toast.message}</span>
+              <button
+                type="button"
+                className="campus-toast-close"
+                aria-label="Close"
+                onClick={() =>
+                  setToasts((prev) => prev.filter((t) => t.id !== toast.id))
+                }
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

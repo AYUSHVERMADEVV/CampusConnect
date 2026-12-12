@@ -17,6 +17,7 @@ const lostFoundRoutes = require("./routes/lostFoundRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const authRoutes = require("./routes/authRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const { attachRealtimeServer } = require("./realtime");
 
 dotenv.config({ path: path.join(__dirname, "../.env") });
 dotenv.config();
@@ -230,6 +231,7 @@ const primaryPort = cliPort || (isDevWithNginx
 const server = app.listen(primaryPort, "0.0.0.0", () => {
   console.log(`Server running on primary port ${primaryPort}`);
 });
+attachRealtimeServer(server);
 
 server.on("error", (err) => {
   console.error(`Server listen error on port ${primaryPort}:`, err);
@@ -241,6 +243,7 @@ if (secondaryPort) {
   altServer = app.listen(secondaryPort, "0.0.0.0", () => {
     console.log(`Server also listening on auxiliary port ${secondaryPort}`);
   });
+  attachRealtimeServer(altServer);
   altServer.on("error", (err) => {
     if (err.code !== "EADDRINUSE") {
       console.warn(`Auxiliary port ${secondaryPort} listen warning:`, err.message);

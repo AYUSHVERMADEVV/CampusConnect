@@ -32,15 +32,16 @@ function formatConversationTime(dateStr) {
   }
 }
 
-export default function MessagesPage({ onSelectConversation, onBackToHome }) {
+export default function MessagesPage({ currentUser, onSelectConversation, onBackToHome }) {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [failedAvatars, setFailedAvatars] = useState({});
+  const currentUserId = (currentUser?._id || currentUser?.id)?.toString() || "";
 
-  const fetchConversations = async () => {
-    setLoading(true);
+  const fetchConversations = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     setError("");
     try {
       const res = await API.get("/messages");
@@ -51,12 +52,12 @@ export default function MessagesPage({ onSelectConversation, onBackToHome }) {
         err.response?.data?.message || "Unable to load conversations."
       );
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchConversations();
+    fetchConversations(true);
 
     const handleConversationRead = (e) => {
       const partnerId = e.detail?.userId?.toString();
@@ -76,11 +77,72 @@ export default function MessagesPage({ onSelectConversation, onBackToHome }) {
       );
     };
 
+    const handleWsMessageNew = (e) => {
+      const msg = e.detail;
+      if (!msg) return;
+      const senderId = (msg.sender?._id || msg.sender?.id || msg.sender)?.toString() || "";
+      const receiverId = (msg.receiver?._id || msg.receiver?.id || msg.receiver)?.toString() || "";
+      const sentByMe = Boolean(currentUserId && senderId === currentUserId);
+      const partnerId = sentByMe ? receiverId : senderId;
+      const partnerUser = sentByMe ? msg.receiver : msg.sender;
+
+      if (!partnerId) return;
+
+      setConversations((prev) => {
+        const existing = prev.find(
+          (c) => ((c.user?._id || c.user?.id)?.toString() || "") === partnerId
+        );
+        const others = prev.filter(
+          (c) => ((c.user?._id || c.user?.id)?.toString() || "") !== partnerId
+        );
+        const updatedConv = {
+          user:
+            partnerUser && typeof partnerUser === "object"
+              ? partnerUser
+              : existing?.user || { _id: partnerId, name: "Campus Student" },
+          lastMessage: {
+            _id: msg._id,
+            content: msg.content,
+            createdAt: msg.createdAt,
+            sender: senderId,
+            receiver: receiverId,
+            isRead: Boolean(msg.isRead),
+          },
+          unreadCount: sentByMe
+            ? existing?.unreadCount || 0
+            : (existing?.unreadCount || 0) + 1,
+        };
+        return [updatedConv, ...others];
+      });
+    };
+
+    const handleWsMessagesRead = (e) => {
+      const readerId = (e.detail?.readerId?._id || e.detail?.readerId)?.toString();
+      if (!readerId) return;
+      setConversations((prev) =>
+        prev.map((c) => {
+          const cId = (c.user?._id || c.user?.id)?.toString();
+          if (cId === readerId && c.lastMessage) {
+            return { ...c, lastMessage: { ...c.lastMessage, isRead: true } };
+          }
+          return c;
+        })
+      );
+    };
+
+    const handleWsReconnect = () => fetchConversations(false);
+
     window.addEventListener("conversation-read", handleConversationRead);
+    window.addEventListener("ws-message-new", handleWsMessageNew);
+    window.addEventListener("ws-messages-read", handleWsMessagesRead);
+    window.addEventListener("ws-reconnected", handleWsReconnect);
     return () => {
       window.removeEventListener("conversation-read", handleConversationRead);
+      window.removeEventListener("ws-message-new", handleWsMessageNew);
+      window.removeEventListener("ws-messages-read", handleWsMessagesRead);
+      window.removeEventListener("ws-reconnected", handleWsReconnect);
     };
-  }, []);
+  }, [currentUserId]);
 
   const handleOpenConversation = (user) => {
     const partnerId = (user?._id || user?.id)?.toString();
@@ -261,6 +323,19 @@ export default function MessagesPage({ onSelectConversation, onBackToHome }) {
 
                   <div className="conversation-bottom-row">
                     <p className={`conversation-preview ${hasUnread ? "unread" : ""}`}>
+                      {currentUserId &&
+                        (lastMsg.sender?._id || lastMsg.sender)?.toString() === currentUserId && (
+                          <span
+                            style={{
+                              color: lastMsg.isRead ? "#0ea5e9" : "#8a839a",
+                              marginRight: 5,
+                              fontWeight: 700,
+                              letterSpacing: "-2px",
+                            }}
+                          >
+                            ✓✓
+                          </span>
+                        )}
                       {lastMsg.content || "Sent a message"}
                     </p>
                     {hasUnread && (

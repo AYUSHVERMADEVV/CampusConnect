@@ -1,4 +1,5 @@
 const Notification = require("../models/Notification");
+const { emitToUser } = require("../realtime");
 
 /**
  * Helper to safely create notifications with duplicate prevention and self-action filter.
@@ -74,6 +75,13 @@ const createNotification = async ({
       event: event ? (event?._id || event).toString() : null,
       message: message ? (message?._id || message).toString() : null,
       read: false,
+    });
+
+    emitToUser(recipientId, "notification:new", {
+      notificationId: notification._id,
+      type,
+      recipient: recipientId,
+      sender: senderId,
     });
 
     return notification;

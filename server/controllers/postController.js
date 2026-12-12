@@ -353,8 +353,8 @@ const deletePost = async (req, res) => {
     }
 
     // Only post author or admin can delete
-    const isAuthor =
-      post.author.toString() === req.user._id.toString();
+    const postAuthorId = (post.author?._id || post.author)?.toString();
+    const isAuthor = Boolean(postAuthorId && postAuthorId === req.user._id.toString());
 
     const isAdmin = req.user.role === "admin";
 
@@ -394,8 +394,8 @@ const updatePost = async (req, res) => {
     }
 
     // Only post author or admin can update
-    const isAuthor =
-      post.author.toString() === req.user._id.toString();
+    const postAuthorId = (post.author?._id || post.author)?.toString();
+    const isAuthor = Boolean(postAuthorId && postAuthorId === req.user._id.toString());
 
     const isAdmin = req.user.role === "admin";
 

@@ -19,6 +19,29 @@ class MemoryId {
   }
 }
 
+const POPULATE_CLONED = Symbol("populateCloned");
+
+function cloneForPopulate(item) {
+  if (!item || typeof item !== "object" || item[POPULATE_CLONED]) return item;
+  const copy = { ...item, [POPULATE_CLONED]: true };
+  if (typeof item.toObject === "function") {
+    copy.toObject = function () {
+      const plain = { ...this };
+      delete plain.save;
+      delete plain.populate;
+      delete plain.toObject;
+      delete plain.toJSON;
+      delete plain.imageData;
+      delete plain.imageContentType;
+      delete plain.profilePictureData;
+      delete plain.profilePictureContentType;
+      return plain;
+    };
+    copy.toJSON = copy.toObject;
+  }
+  return copy;
+}
+
 class MemoryQuery {
   constructor(dataPromise) {
     this.promise = Promise.resolve(dataPromise);
@@ -28,9 +51,9 @@ class MemoryQuery {
     this.promise = this.promise.then((data) => {
       if (!data) return data;
       if (Array.isArray(data)) {
-        return Promise.all(data.map((item) => populateItem(item, path, select)));
+        return Promise.all(data.map((item) => populateItem(cloneForPopulate(item), path, select)));
       }
-      return populateItem(data, path, select);
+      return populateItem(cloneForPopulate(data), path, select);
     });
     return this;
   }

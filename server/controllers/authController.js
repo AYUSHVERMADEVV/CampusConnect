@@ -32,8 +32,10 @@ const registerUser = async (req, res) => {
       });
     }
 
+    const normalizedEmail = String(email).trim().toLowerCase();
+
     // Check existing user
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ email: normalizedEmail });
 
     if (existingUser) {
       return res.status(409).json({
@@ -48,7 +50,6 @@ const registerUser = async (req, res) => {
     // Never trust role from frontend.
     // If ADMIN_EMAIL is set and matches, assign "admin"; otherwise default to "student".
     const configuredAdminEmail = getAdminEmail();
-    const normalizedEmail = email.trim().toLowerCase();
     const assignedRole =
       configuredAdminEmail && normalizedEmail === configuredAdminEmail
         ? "admin"
@@ -102,8 +103,10 @@ const loginUser = async (req, res) => {
       });
     }
 
+    const normalizedEmail = String(email).trim().toLowerCase();
+
     // Find user
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
       return res.status(401).json({

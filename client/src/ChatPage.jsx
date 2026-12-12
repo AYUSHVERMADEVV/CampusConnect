@@ -17,17 +17,60 @@ function formatMessageTime(dateStr) {
   }
 }
 
+function getDateKey(dateStr) {
+  if (!dateStr) return "";
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatDateDivider(dateStr) {
+  if (!dateStr) return "";
+  const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return "";
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const msgDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffDays = Math.round((today - msgDay) / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return date.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    year: date.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
+  });
+}
+
+function getUserId(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  const raw = value._id || value.id;
+  return raw ? String(raw) : "";
+}
+
+function getUserEmail(value) {
+  if (!value || typeof value !== "object") return "";
+  return typeof value.email === "string" ? value.email.trim().toLowerCase() : "";
+}
+
 function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
-  const chatUserId = chatUser?._id || chatUser?.id;
-  const currentUserId = currentUser?._id || currentUser?.id;
+  const chatUserId = getUserId(chatUser);
+  const currentUserId = getUserId(currentUser);
+  const currentUserEmail = getUserEmail(currentUser);
+  const chatUserEmail = getUserEmail(chatUser);
 
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState("");
   const [loading, setLoading] = useState(() => Boolean(chatUserId));
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [partnerTyping, setPartnerTyping] = useState(false);
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const lastTypingEmitRef = useRef(0);
+  const partnerTypingClearRef = useRef(null);
 
   const scrollToBottom = (behavior = "smooth") => {
     if (messagesEndRef.current) {
@@ -43,6 +86,8 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
       return;
     }
 
+    setPartnerTyping(false);
+
     const markAsRead = async () => {
       try {
         await API.patch(`/messages/${chatUserId}/read`);
@@ -54,15 +99,15 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
       }
     };
 
-    const fetchConversation = async () => {
-      setLoading(true);
+    const fetchConversation = async (showLoader = true) => {
+      if (showLoader) setLoading(true);
       setError("");
 
       try {
         const response = await API.get(`/messages/${chatUserId}`);
         if (isMounted) {
           setMessages(response.data?.messages || []);
-          setTimeout(() => scrollToBottom("auto"), 50);
+          setTimeout(() => scrollToBottom("auto"), 40);
         }
       } catch (err) {
         if (isMounted) {
@@ -73,33 +118,175 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
           );
         }
       } finally {
-        if (isMounted) {
+        if (isMounted && showLoader) {
           setLoading(false);
         }
       }
     };
 
     markAsRead();
-    fetchConversation();
+    fetchConversation(true);
+
+    const handleWsReconnected = () => {
+      fetchConversation(false);
+      markAsRead();
+    };
+
+    window.addEventListener("ws-reconnected", handleWsReconnected);
 
     return () => {
       isMounted = false;
+      window.removeEventListener("ws-reconnected", handleWsReconnected);
     };
   }, [chatUserId]);
+
+  // Real-time incoming messages, read receipts, and typing indicators
+  useEffect(() => {
+    if (!chatUserId) return;
+
+    const handleIncomingMessage = (event) => {
+      const incoming = event.detail;
+      if (!incoming) return;
+
+      const senderId = getUserId(incoming.sender);
+      const receiverId = getUserId(incoming.receiver);
+
+      const belongsToConversation =
+        (senderId === chatUserId && receiverId === currentUserId) ||
+        (senderId === currentUserId && receiverId === chatUserId);
+
+      if (!belongsToConversation) return;
+
+      setPartnerTyping(false);
+
+      setMessages((prev) => {
+        if (incoming._id && prev.some((m) => m._id === incoming._id)) {
+          return prev;
+        }
+        // Reconcile optimistic pending message from current user if matching content
+        if (senderId === currentUserId) {
+          const pendingIdx = prev.findIndex(
+            (m) => m._pending && m.content === incoming.content
+          );
+          if (pendingIdx !== -1) {
+            const next = [...prev];
+            next[pendingIdx] = incoming;
+            return next;
+          }
+        }
+        return [...prev, incoming];
+      });
+
+      if (senderId === chatUserId) {
+        API.patch(`/messages/${chatUserId}/read`)
+          .then(() => {
+            window.dispatchEvent(
+              new CustomEvent("conversation-read", { detail: { userId: chatUserId } })
+            );
+          })
+          .catch(() => {});
+      }
+    };
+
+    const handleMessagesRead = (event) => {
+      const readerId = getUserId(event.detail?.readerId);
+      if (!readerId || readerId !== chatUserId) return;
+
+      setMessages((prev) =>
+        prev.map((m) => {
+          const senderId = getUserId(m.sender);
+          if (senderId === currentUserId && !m.isRead) {
+            return { ...m, isRead: true };
+          }
+          return m;
+        })
+      );
+    };
+
+    const handleTypingEvent = (event) => {
+      const { senderId, active } = event.detail || {};
+      if (getUserId(senderId) !== chatUserId) return;
+
+      setPartnerTyping(Boolean(active));
+      if (partnerTypingClearRef.current) {
+        clearTimeout(partnerTypingClearRef.current);
+      }
+      if (active) {
+        partnerTypingClearRef.current = setTimeout(() => {
+          setPartnerTyping(false);
+        }, 3200);
+      }
+    };
+
+    window.addEventListener("ws-message-new", handleIncomingMessage);
+    window.addEventListener("ws-messages-read", handleMessagesRead);
+    window.addEventListener("ws-typing", handleTypingEvent);
+
+    return () => {
+      window.removeEventListener("ws-message-new", handleIncomingMessage);
+      window.removeEventListener("ws-messages-read", handleMessagesRead);
+      window.removeEventListener("ws-typing", handleTypingEvent);
+      if (partnerTypingClearRef.current) {
+        clearTimeout(partnerTypingClearRef.current);
+      }
+    };
+  }, [chatUserId, currentUserId]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    };
+  }, []);
 
   // Scroll to bottom when messages list changes
   useEffect(() => {
     scrollToBottom("smooth");
-  }, [messages.length]);
+  }, [messages.length, partnerTyping]);
+
+  const emitTypingSignal = (active) => {
+    if (!chatUserId) return;
+    window.dispatchEvent(
+      new CustomEvent("ws-send", {
+        detail: {
+          type: active ? "typing:start" : "typing:stop",
+          receiverId: chatUserId,
+        },
+      })
+    );
+  };
 
   const handleSendMessage = async (e) => {
     if (e) e.preventDefault();
 
     const trimmed = inputText.trim();
-    if (!trimmed || sending || !chatUserId) return;
+    if (!trimmed || !chatUserId) return;
 
-    setSending(true);
+    const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticMessage = {
+      _id: tempId,
+      _pending: true,
+      sender: currentUser,
+      receiver: chatUser,
+      content: trimmed,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+
     setError("");
+    setInputText("");
+    emitTypingSignal(false);
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.focus();
+    }
+
+    setMessages((prev) => [...prev, optimisticMessage]);
+    setTimeout(() => scrollToBottom("smooth"), 30);
 
     try {
       const response = await API.post("/messages", {
@@ -107,32 +294,37 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
         content: trimmed,
       });
 
-      const newMsg =
-        response.data?.data ||
-        response.data?.messageDoc || {
-          _id: "temp_" + Date.now(),
-          sender: currentUser,
-          receiver: chatUser,
-          content: trimmed,
-          createdAt: new Date().toISOString(),
-        };
-
-      setMessages((prev) => [...prev, newMsg]);
-      setInputText("");
-
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
+      const realMsg = response.data?.data || response.data?.messageDoc;
+      if (realMsg) {
+        setMessages((prev) => {
+          const alreadyExists = prev.some(
+            (m) => m._id === realMsg._id && m._id !== tempId
+          );
+          if (alreadyExists) {
+            return prev.filter((m) => m._id !== tempId);
+          }
+          const hasTemp = prev.some((m) => m._id === tempId);
+          if (hasTemp) {
+            return prev.map((m) => (m._id === tempId ? realMsg : m));
+          }
+          return [...prev, realMsg];
+        });
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => (m._id === tempId ? { ...m, _pending: false } : m))
+        );
       }
-
-      setTimeout(() => scrollToBottom("smooth"), 50);
     } catch (err) {
       console.error("Failed to send message:", err);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m._id === tempId ? { ...m, _pending: false, _failed: true } : m
+        )
+      );
       setError(
         err.response?.data?.message ||
           "Could not send message. Please check your connection."
       );
-    } finally {
-      setSending(false);
     }
   };
 
@@ -144,8 +336,9 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
   };
 
   const handleTextChange = (e) => {
-    setInputText(e.target.value);
-    // Auto adjust height
+    const val = e.target.value;
+    setInputText(val);
+
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
       textareaRef.current.style.height = `${Math.min(
@@ -153,15 +346,37 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
         120
       )}px`;
     }
+
+    const now = Date.now();
+    if (val.trim()) {
+      if (now - lastTypingEmitRef.current > 1800) {
+        emitTypingSignal(true);
+        lastTypingEmitRef.current = now;
+      }
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = setTimeout(() => {
+        emitTypingSignal(false);
+        lastTypingEmitRef.current = 0;
+      }, 2400);
+    } else {
+      emitTypingSignal(false);
+    }
   };
 
   const isSentByMe = (msg) => {
-    const senderId = (msg.sender?._id || msg.sender)?.toString();
+    const senderId = getUserId(msg?.sender);
     if (currentUserId && senderId) {
-      return senderId === currentUserId.toString();
+      return senderId === currentUserId;
+    }
+    const senderEmail = getUserEmail(msg?.sender);
+    if (currentUserEmail && senderEmail) {
+      return senderEmail === currentUserEmail;
     }
     if (chatUserId && senderId) {
-      return senderId !== chatUserId.toString();
+      return senderId !== chatUserId;
+    }
+    if (chatUserEmail && senderEmail) {
+      return senderEmail !== chatUserEmail;
     }
     return false;
   };
@@ -214,9 +429,15 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
             <div className="chat-user-meta">
               <h2>{chatUser.name}</h2>
               <div className="chat-user-subtitle">
-                {chatUser.college && <span>{chatUser.college}</span>}
-                {chatUser.role && (
-                  <span className="chat-user-badge">{chatUser.role}</span>
+                {partnerTyping ? (
+                  <span className="chat-typing-status">typing...</span>
+                ) : (
+                  <>
+                    {chatUser.college && <span>{chatUser.college}</span>}
+                    {chatUser.role && (
+                      <span className="chat-user-badge">{chatUser.role}</span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -256,19 +477,130 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
         ) : (
           messages.map((msg, index) => {
             const sent = isSentByMe(msg);
+            const prevMsg = index > 0 ? messages[index - 1] : null;
+            const prevSent = prevMsg ? isSentByMe(prevMsg) : null;
+            const currentDayKey = getDateKey(msg.createdAt);
+            const prevDayKey = prevMsg ? getDateKey(prevMsg.createdAt) : "";
+            const showDateDivider = currentDayKey && currentDayKey !== prevDayKey;
+
+            const timeGapMs =
+              prevMsg?.createdAt && msg.createdAt
+                ? new Date(msg.createdAt) - new Date(prevMsg.createdAt)
+                : Infinity;
+            const isFirstInGroup =
+              !prevMsg ||
+              showDateDivider ||
+              prevSent !== sent ||
+              timeGapMs > 3 * 60 * 1000;
+
             const key = msg._id || index;
             const time = formatMessageTime(msg.createdAt);
 
             return (
-              <div
-                key={key}
-                className={`chat-message-row ${sent ? "sent" : "received"}`}
-              >
-                <div className="chat-bubble">{msg.content}</div>
-                {time && <span className="chat-timestamp">{time}</span>}
-              </div>
+              <React.Fragment key={key}>
+                {showDateDivider && (
+                  <div className="chat-date-divider">
+                    <span>{formatDateDivider(msg.createdAt)}</span>
+                  </div>
+                )}
+
+                <div
+                  className={`chat-message-row ${sent ? "sent" : "received"} ${
+                    isFirstInGroup ? "group-start" : "group-cont"
+                  }`}
+                >
+                  {!sent && (
+                    <div className="chat-row-avatar-slot">
+                      {isFirstInGroup && (
+                        <button
+                          type="button"
+                          className="chat-inline-avatar-btn"
+                          onClick={handleOpenProfile}
+                          title={chatUser.name}
+                          aria-label={`View ${chatUser.name}'s profile`}
+                        >
+                          <UserAvatar
+                            user={msg.sender?.name ? msg.sender : chatUser}
+                            className="chat-inline-avatar"
+                            size={28}
+                          />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    className={`chat-bubble ${isFirstInGroup ? "has-tail" : ""} ${
+                      msg._failed ? "is-failed" : ""
+                    }`}
+                  >
+                    <div className="chat-bubble-body">
+                      {isFirstInGroup && (
+                        <span
+                          className={`chat-bubble-sender ${
+                            sent ? "sent" : "received"
+                          }`}
+                        >
+                          {sent ? "You" : msg.sender?.name || chatUser.name || "Peer"}
+                        </span>
+                      )}
+
+                      <div className="chat-bubble-content-row">
+                        <span className="chat-bubble-text">{msg.content}</span>
+
+                        <span className="chat-bubble-meta">
+                          {time && <span className="chat-timestamp">{time}</span>}
+                          {sent && (
+                            <span
+                              className={`chat-tick ${
+                                msg._failed
+                                  ? "failed"
+                                  : msg._pending
+                                  ? "pending"
+                                  : msg.isRead
+                                  ? "read"
+                                  : "delivered"
+                              }`}
+                              title={
+                                msg._failed
+                                  ? "Failed to send"
+                                  : msg._pending
+                                  ? "Sending..."
+                                  : msg.isRead
+                                  ? "Read"
+                                  : "Delivered"
+                              }
+                            >
+                              {msg._failed
+                                ? "!"
+                                : msg._pending
+                                ? "✓"
+                                : "✓✓"}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </React.Fragment>
             );
           })
+        )}
+
+        {partnerTyping && (
+          <div className="chat-message-row received group-start">
+            <div className="chat-row-avatar-slot">
+              <UserAvatar user={chatUser} className="chat-inline-avatar" size={28} />
+            </div>
+            <div className="chat-bubble has-tail chat-typing-bubble" aria-label="Typing">
+              <span className="typing-dots">
+                <i />
+                <i />
+                <i />
+              </span>
+            </div>
+          </div>
         )}
 
         <div ref={messagesEndRef} />
@@ -284,28 +616,21 @@ function ChatPage({ chatUser, currentUser, onBack, onProfileClick }) {
               value={inputText}
               onChange={handleTextChange}
               onKeyDown={handleKeyDown}
-              placeholder={`Write a message to ${chatUser.name || "peer"}...`}
+              placeholder={`Message ${chatUser.name || "peer"}...`}
               className="chat-input"
-              disabled={sending}
             />
           </div>
 
           <button
             type="submit"
             className="chat-send-button"
-            disabled={!inputText.trim() || sending}
+            disabled={!inputText.trim()}
             aria-label="Send message"
           >
-            {sending ? (
-              "Sending..."
-            ) : (
-              <>
-                <span>Send</span>
-                <svg viewBox="0 0 24 24">
-                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                </svg>
-              </>
-            )}
+            <span>Send</span>
+            <svg viewBox="0 0 24 24">
+              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+            </svg>
           </button>
         </form>
       </div>
